@@ -198,6 +198,8 @@ Runtime options:
 - `--audio`: Play APU audio through the SDL audio device
 - `--capture-hdmi`: Display and save the 720x480 HDMI output
 - `--frames N`: Stop after N completed frames
+- `--press-start-frame N`: Hold Start during frame N (useful for automated nestest captures)
+- `--inject-branch-error`: Clear C before nestest's first BCS to demonstrate error `$01`
 - `--dump-audio PATH`: Set the WAV output path
 - `--dump-vram PATH`: Dump VRAM when the simulator exits
 - `--log-ppu-writes PATH`: Log `$2006` / `$2007` writes
