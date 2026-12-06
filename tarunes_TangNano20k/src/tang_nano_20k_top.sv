@@ -93,6 +93,7 @@ module tang_nano_20k_top #(
         .clk(clk27),
         .rst(rst_n),
         .frame_sync(hdmi_frame_start),
+        .direct_buttons({4'b0000, I_key, 3'b000}),
         .sfc_data(sfc_data),
         .sfc_latch(sfc_latch),
         .sfc_clk(sfc_clk),

@@ -194,6 +194,8 @@ make run-fast ARGS="--capture-hdmi --frames 10"
 - `--audio`: APU 音声を SDL 音声デバイスでリアルタイム再生
 - `--capture-hdmi`: SDL 表示と最終フレーム保存を 720x480 HDMI 出力に切り替え
 - `--frames N`: N フレームで終了
+- `--press-start-frame N`: Nフレーム目だけStartを押す（nestest画面の自動取得用）
+- `--inject-branch-error`: nestest最初のBCS直前でCを消し、エラー`$01`を再現
 - `--dump-audio PATH`: WAV 出力先を指定
 - `--dump-vram PATH`: 終了時に VRAM をダンプ
 - `--log-ppu-writes PATH`: `$2006` / `$2007` 書き込みログを出力

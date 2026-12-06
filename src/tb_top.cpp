@@ -770,6 +770,8 @@ int main(int argc, char** argv) {
     bool capture_hdmi = false;
     bool dump_state = false;
     bool live_audio = false;
+    int press_start_frame = -1;
+    bool inject_branch_error = false;
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "fast") == 0 || std::strcmp(argv[i], "--fast") == 0) {
             fast_mode = true;
@@ -789,6 +791,10 @@ int main(int argc, char** argv) {
             dump_state = true;
         } else if (std::strcmp(argv[i], "--audio") == 0) {
             live_audio = true;
+        } else if (std::strcmp(argv[i], "--press-start-frame") == 0 && i + 1 < argc) {
+            press_start_frame = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--inject-branch-error") == 0) {
+            inject_branch_error = true;
         }
     }
 
@@ -859,6 +865,7 @@ int main(int argc, char** argv) {
     dut->clk = 0;
     dut->rst = 0;
     dut->frame_sync = 0;
+    dut->direct_buttons = 0;
     dut->sfc_data = 1;
 
     const int RESET_CYCLES = 4;
@@ -899,6 +906,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     uint64_t cpu_cycle = 0;
+    bool branch_error_injected = false;
     CpuTracer cpu_tracer;
     if (konata_log_path != nullptr && !cpu_tracer.openKonata(konata_log_path)) {
         return 1;
@@ -954,6 +962,14 @@ int main(int argc, char** argv) {
         dut->frame_sync = frame_sync_pulse ? 1 : 0;
         frame_sync_pulse = false;
 
+        if (press_start_frame >= 0) {
+            if (frame_count == press_start_frame) {
+                controller1_btns |= 1 << 3;
+            } else {
+                controller1_btns &= ~(1 << 3);
+            }
+        }
+
         if (dut->sfc_latch) {
             sfc_shift = 0;
             sfc_shift |= ((controller1_btns >> 1) & 1) << 0; // B
@@ -979,6 +995,11 @@ int main(int argc, char** argv) {
 
             dut->clk = half;
             dut->eval();
+            if (inject_branch_error && !branch_error_injected &&
+                dut->rootp->tarunes_top__DOT__cpu_inst__DOT__reg_pc == 0xC72F) {
+                dut->rootp->tarunes_top__DOT__cpu_inst__DOT__reg_p &= ~1u;
+                branch_error_injected = true;
+            }
             #if VM_TRACE
             if (tfp != nullptr) {
                 tfp->dump(Verilated::time());
