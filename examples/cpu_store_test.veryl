@@ -3,7 +3,7 @@ module test_cpu_store_addressing {
     inst clk: $tb::clock_gen;
     inst rst: $tb::reset_gen ( clk );
     var stall         : logic    ;
-    var nmi           : logic    ;
+    var nmi_n         : logic    ;
     var halt          : logic    ;
     var debug_pc      : logic<16>;
     var logic_analizer: logic<16>;
@@ -13,7 +13,7 @@ module test_cpu_store_addressing {
         clk           : clk           ,
         rst           : rst           ,
         stall         : stall         ,
-        nmi           : nmi           ,
+        nmi_n         : nmi_n         ,
         halt          : halt          ,
         debug_pc      : debug_pc      ,
         logic_analizer: logic_analizer,
@@ -92,7 +92,7 @@ module test_cpu_store_addressing {
     }
     initial {
         stall = 0;
-        nmi   = 0;
+        nmi_n = 1;
         halt  = 0;
         rst.assert();
         clk.next(180);

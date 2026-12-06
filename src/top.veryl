@@ -89,7 +89,7 @@ pub module top #(
     inst prombus    : bus_if::<8, 15>;
     inst dma_ppubus : bus_if::<8, 3>;
     inst dma_wrambus: bus_if::<8, 11>;
-    var nmi                : logic           ;
+    var nmi_n              : logic           ;
     var ctrl_sel           : logic           ;
     var dma_busy           : logic           ;
     var dma_start          : logic           ;
@@ -136,7 +136,7 @@ pub module top #(
         clk           : clk           ,
         rst           : rst           ,
         stall         : core_stall    ,
-        nmi           : nmi           ,
+        nmi_n         : nmi_n         ,
         halt          : cpu_halt      ,
         debug_pc      : debug_cpu_pc  ,
         logic_analizer: logic_analizer,
@@ -278,7 +278,7 @@ pub module top #(
         scanline                : scanline                ,
         cycle                   : cycle                   ,
         pixel_index             : pixel_index             ,
-        nmi                     : nmi                     ,
+        nmi_n                   : nmi_n                   ,
         frame_wait              : ppu_frame_wait          ,
         debug_palette0          : debug_palette0          ,
         debug_palette1          : debug_palette1          ,
