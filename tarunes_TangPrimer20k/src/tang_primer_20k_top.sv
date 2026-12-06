@@ -48,6 +48,7 @@ module tang_primer_20k_top #(
         .ENABLE_APU(1'b1), .USE_CARTRIDGE(1'b0), .USE_FC_SERIAL(1'b1)
     ) core (
         .clk(clk27), .rst(rst_n), .frame_sync(hdmi_frame_start),
+        .direct_buttons(8'h00),
         .sfc_data(sfc_data), .sfc_latch(sfc_latch), .sfc_clk(sfc_clk),
         .scanline(), .cycle(), .pixel_index(),
         .hdmi_r(hdmi_r), .hdmi_g(hdmi_g), .hdmi_b(hdmi_b),

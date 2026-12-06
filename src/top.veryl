@@ -37,6 +37,7 @@ pub module top #(
     clk                     : input  clock    ,
     rst                     : input  reset    ,
     frame_sync              : input  logic    ,
+    direct_buttons          : input  logic<8> ,
     sfc_data                : input  logic    ,
     sfc_latch               : output logic    ,
     sfc_clk                 : output logic    ,
@@ -120,6 +121,7 @@ pub module top #(
     var audio_write_pulse  : logic           ;
     var i2s_sample_req     : logic           ;
     var controller1_btns   : logic<8>        ;
+    var sfc_controller_btns: logic<8>        ;
     var controller2_btns   : logic<8>        ;
     var prom_selected      : logic           ;
     var crom_selected      : logic           ;
@@ -136,6 +138,7 @@ pub module top #(
     assign apu_stall         = audio_frame_samples == AUDIO_SAMPLES_PER_FRAME;
     assign audio_sample      = audio_sample_raw;
     assign controller2_btns  = 8'h00;
+    assign controller1_btns  = sfc_controller_btns | direct_buttons;
     assign audio_write_pulse = !frame_sync && !apu_stall && audio_write_acc + {7'b0000000, AUDIO_SAMPLES_PER_FRAME}
         >= AUDIO_FRAME_CYCLES;
 
@@ -269,7 +272,7 @@ pub module top #(
         sfc_data : sfc_data        ,
         sfc_latch: sfc_latch       ,
         sfc_clk  : sfc_clk         ,
-        buttons  : controller1_btns,
+        buttons  : sfc_controller_btns,
     );
 
     inst controller_inst: controller (

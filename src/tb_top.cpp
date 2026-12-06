@@ -859,6 +859,7 @@ int main(int argc, char** argv) {
     dut->clk = 0;
     dut->rst = 0;
     dut->frame_sync = 0;
+    dut->direct_buttons = 0;
     dut->sfc_data = 1;
 
     const int RESET_CYCLES = 4;

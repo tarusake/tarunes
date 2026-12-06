@@ -16,6 +16,7 @@ module tb_top;
         .clk(clk),
         .rst(rst),
         .frame_sync(frame_sync),
+        .direct_buttons(8'h00),
         .sfc_data(sfc_data),
         .sfc_latch(sfc_latch),
         .sfc_clk(sfc_clk)
