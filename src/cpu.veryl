@@ -26,18 +26,24 @@ module cpu (
     var mem_ready: logic;
 
     // opcode
-    var op1     : logic<8> ;
-    var op2     : logic<8> ;
-    var inst_len: logic<16>;
+    var op1        : logic<8> ;
+    var op2        : logic<8> ;
+    var return_addr: logic<16>;
+    var inst_len   : logic<16>;
 
     enum inst_t {
         INVALID,
+        PLP,
+        PHA,
+        PLA,
         SEI,
         SEC,
         CLD,
         CLC,
         TXS,
         TAY,
+        TAX,
+        TXA,
         INX,
         INY,
         INC,
@@ -63,6 +69,8 @@ module cpu (
         BVC,
         BVS,
         JMP,
+        JSR,
+        RTS,
     }
     var decoded_inst: inst_t;
 
@@ -86,13 +94,18 @@ module cpu (
         mode     : addr_mode_t    ,
         len      : logic      <16>,
     }
-    const DECODE_TABLE: inst_info_t [57] = '{
+    const DECODE_TABLE: inst_info_t [64] = '{
+        inst_info_t'{opcode: 8'h28, inst_kind: inst_t::PLP, mode: addr_mode_t::IMPLIED, len: 1,},
+        inst_info_t'{opcode: 8'h48, inst_kind: inst_t::PHA, mode: addr_mode_t::IMPLIED, len: 1,},
+        inst_info_t'{opcode: 8'h68, inst_kind: inst_t::PLA, mode: addr_mode_t::IMPLIED, len: 1,},
         inst_info_t'{opcode: 8'h78, inst_kind: inst_t::SEI, mode: addr_mode_t::IMPLIED, len: 1,},
         inst_info_t'{opcode: 8'h38, inst_kind: inst_t::SEC, mode: addr_mode_t::IMPLIED, len: 1,},
         inst_info_t'{opcode: 8'hD8, inst_kind: inst_t::CLD, mode: addr_mode_t::IMPLIED, len: 1,},
         inst_info_t'{opcode: 8'h18, inst_kind: inst_t::CLC, mode: addr_mode_t::IMPLIED, len: 1,},
         inst_info_t'{opcode: 8'h9A, inst_kind: inst_t::TXS, mode: addr_mode_t::IMPLIED, len: 1,},
         inst_info_t'{opcode: 8'hA8, inst_kind: inst_t::TAY, mode: addr_mode_t::IMPLIED, len: 1,},
+        inst_info_t'{opcode: 8'hAA, inst_kind: inst_t::TAX, mode: addr_mode_t::IMPLIED, len: 1,},
+        inst_info_t'{opcode: 8'h8A, inst_kind: inst_t::TXA, mode: addr_mode_t::IMPLIED, len: 1,},
         inst_info_t'{opcode: 8'hE8, inst_kind: inst_t::INX, mode: addr_mode_t::IMPLIED, len: 1,},
         inst_info_t'{opcode: 8'hC8, inst_kind: inst_t::INY, mode: addr_mode_t::IMPLIED, len: 1,},
         inst_info_t'{opcode: 8'hE6, inst_kind: inst_t::INC, mode: addr_mode_t::ZP, len: 2,},
@@ -144,6 +157,8 @@ module cpu (
         inst_info_t'{opcode: 8'h50, inst_kind: inst_t::BVC, mode: addr_mode_t::REL, len: 2,},
         inst_info_t'{opcode: 8'h70, inst_kind: inst_t::BVS, mode: addr_mode_t::REL, len: 2,},
         inst_info_t'{opcode: 8'h4C, inst_kind: inst_t::JMP, mode: addr_mode_t::ABS, len: 3,},
+        inst_info_t'{opcode: 8'h20, inst_kind: inst_t::JSR, mode: addr_mode_t::ABS, len: 3,},
+        inst_info_t'{opcode: 8'h60, inst_kind: inst_t::RTS, mode: addr_mode_t::IMPLIED, len: 1,},
     };
 
     enum cpu_state_t {
@@ -159,6 +174,14 @@ module cpu (
         OP4,
         EXEC,
         MODIFY_WRITE_BACK,
+        JSR_PUSH_LO,
+        STACK_PUSH_DONE,
+        PLP_WAIT,
+        PLA_WAIT,
+        RTS_WAIT_LO,
+        RTS_PULL_LO,
+        RTS_WAIT_HI,
+        RTS_PULL_HI,
     }
     var state: cpu_state_t;
 
@@ -178,6 +201,14 @@ module cpu (
             cpu_state_t::OP4              : return "OP4";
             cpu_state_t::EXEC             : return "EXEC";
             cpu_state_t::MODIFY_WRITE_BACK: return "MODIFY";
+            cpu_state_t::JSR_PUSH_LO      : return "JSR_LO";
+            cpu_state_t::STACK_PUSH_DONE  : return "PUSH_END";
+            cpu_state_t::PLP_WAIT         : return "PLP_WAIT";
+            cpu_state_t::PLA_WAIT         : return "PLA_WAIT";
+            cpu_state_t::RTS_WAIT_LO      : return "RTS_WAIT";
+            cpu_state_t::RTS_PULL_LO      : return "RTS_LO";
+            cpu_state_t::RTS_WAIT_HI      : return "RTS_WAIT";
+            cpu_state_t::RTS_PULL_HI      : return "RTS_HI";
             default                       : return "UNKNOWN";
         }
     }
@@ -221,6 +252,7 @@ module cpu (
             mem_ready    = 0;
             op1          = 0;
             op2          = 0;
+            return_addr  = 0;
             inst_len     = 0;
             decoded_inst = inst_t::INVALID;
             addr_mode    = addr_mode_t::IMPLIED;
@@ -270,6 +302,35 @@ module cpu (
                         case (inst_info.mode) {
                             addr_mode_t::IMPLIED: {
                                 case (inst_info.inst_kind) {
+                                    inst_t::PLP: {
+                                        // pull対象は現在のSPではなく、その次の位置にある
+                                        cpubus.addr = {8'h01, reg_sp + 8'd1};
+                                        cpubus.wen  = 1'b0;
+                                        state       = cpu_state_t::PLP_WAIT;
+                                    }
+
+                                    inst_t::PHA: {
+                                        cpubus.addr  = {8'h01, reg_sp};
+                                        cpubus.wdata = reg_a;
+                                        cpubus.wen   = 1'b1;
+                                        reg_sp       = reg_sp - 1;
+                                        reg_pc       = reg_pc + inst_info.len;
+                                        state        = cpu_state_t::STACK_PUSH_DONE;
+                                    }
+
+                                    inst_t::PLA: {
+                                        cpubus.addr = {8'h01, reg_sp + 8'd1};
+                                        cpubus.wen  = 1'b0;
+                                        state       = cpu_state_t::PLA_WAIT;
+                                    }
+
+                                    inst_t::RTS: {
+                                        // JSRが積んだ復帰先の下位byteから読み始める
+                                        cpubus.addr = {8'h01, reg_sp + 8'd1};
+                                        cpubus.wen  = 1'b0;
+                                        state       = cpu_state_t::RTS_WAIT_LO;
+                                    }
+
                                     // IRQフラグ無効
                                     // ただし割り込み未実装のため現時点では意味はない
                                     inst_t::SEI: {
@@ -312,6 +373,22 @@ module cpu (
                                         reg_y          = reg_a;
                                         reg_p.zero     = reg_a == 0;
                                         reg_p.negative = reg_a[7];
+                                        state          = cpu_state_t::FETCH;
+                                        reg_pc         = reg_pc + inst_info.len;
+                                    }
+
+                                    inst_t::TAX: {
+                                        reg_x          = reg_a;
+                                        reg_p.zero     = reg_a == 0;
+                                        reg_p.negative = reg_a[7];
+                                        state          = cpu_state_t::FETCH;
+                                        reg_pc         = reg_pc + inst_info.len;
+                                    }
+
+                                    inst_t::TXA: {
+                                        reg_a          = reg_x;
+                                        reg_p.zero     = reg_x == 0;
+                                        reg_p.negative = reg_x[7];
                                         state          = cpu_state_t::FETCH;
                                         reg_pc         = reg_pc + inst_info.len;
                                     }
@@ -572,6 +649,35 @@ module cpu (
                             state  = cpu_state_t::FETCH;
                         }
 
+                        inst_t::JSR: {
+                            // JSR自身の末尾を復帰先としてスタックへ積む
+                            let jsr_return_addr: logic<16> = reg_pc + 16'd2;
+                            return_addr     = jsr_return_addr;
+                            op2             = cpubus.rdata;
+                            cpubus.addr     = {8'h01, reg_sp};
+                            cpubus.wdata    = jsr_return_addr[15:8];
+                            cpubus.wen      = 1'b1;
+                            reg_sp          = reg_sp - 1;
+                            state           = cpu_state_t::JSR_PUSH_LO;
+                        }
+
+                        inst_t::PLP: {
+                            // Pの未使用bit 5は常に1として復元する
+                            reg_p  = cpubus.rdata | 8'h20;
+                            reg_sp = reg_sp + 1;
+                            reg_pc = reg_pc + inst_len;
+                            state  = cpu_state_t::FETCH;
+                        }
+
+                        inst_t::PLA: {
+                            reg_a          = cpubus.rdata;
+                            reg_p.zero     = cpubus.rdata == 0;
+                            reg_p.negative = cpubus.rdata[7];
+                            reg_sp         = reg_sp + 1;
+                            reg_pc         = reg_pc + inst_len;
+                            state          = cpu_state_t::FETCH;
+                        }
+
                         inst_t::LDA: {
                             $display("[EXECUTE] PC=%04h LDA_XXX", reg_pc);
                             reg_a          = cpubus.rdata;
@@ -701,6 +807,50 @@ module cpu (
                     cpubus.wen   = 1'b1;
                     reg_pc       = reg_pc + inst_len;
                     state        = cpu_state_t::FETCH;
+                }
+                cpu_state_t::JSR_PUSH_LO: {
+                    // 上位byteに続いて復帰先の下位byteを積む
+                    cpubus.addr  = {8'h01, reg_sp};
+                    cpubus.wdata = return_addr[7:0];
+                    cpubus.wen   = 1'b1;
+                    reg_sp       = reg_sp - 1;
+                    reg_pc       = {op2, op1};
+                    state        = cpu_state_t::FETCH;
+                }
+                cpu_state_t::STACK_PUSH_DONE: {
+                    // stack writeを終了し、次のopcodeの読み出しを始める
+                    cpubus.addr = reg_pc;
+                    cpubus.wen  = 1'b0;
+                    state       = cpu_state_t::FETCH;
+                }
+                cpu_state_t::PLP_WAIT: {
+                    // CPUバスの先にある同期メモリからPが返るまで待つ
+                    state = cpu_state_t::EXEC;
+                }
+                cpu_state_t::PLA_WAIT: {
+                    // CPUバスの先にある同期メモリからAが返るまで待つ
+                    state = cpu_state_t::EXEC;
+                }
+                cpu_state_t::RTS_WAIT_LO: {
+                    // CPUバスの先にある同期メモリから下位byteが返るまで待つ
+                    state = cpu_state_t::RTS_PULL_LO;
+                }
+                cpu_state_t::RTS_PULL_LO: {
+                    // 下位byteを保持しながら、上位byteの読み出しを始める
+                    op1         = cpubus.rdata;
+                    cpubus.addr = {8'h01, reg_sp + 8'd2};
+                    reg_sp      = reg_sp + 1;
+                    state       = cpu_state_t::RTS_WAIT_HI;
+                }
+                cpu_state_t::RTS_WAIT_HI: {
+                    // CPUバスの先にある同期メモリから上位byteが返るまで待つ
+                    state = cpu_state_t::RTS_PULL_HI;
+                }
+                cpu_state_t::RTS_PULL_HI: {
+                    // JSRが保存したPC+2へ1を加え、JSRの次へ戻る
+                    reg_sp = reg_sp + 1;
+                    reg_pc = {cpubus.rdata, op1} + 16'd1;
+                    state  = cpu_state_t::FETCH;
                 }
                 default: {
                     state = cpu_state_t::RESET0;
