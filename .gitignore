@@ -6,13 +6,18 @@
 
 # Verilator
 obj_dir/
-wave.fst
-*.hex
-*.nes
+*.vcd
+*.fst
 
-# GOWIN
-impl/
-*.gprj.user
-*.vo
-*_tmp.v
-**/temp/
+# nes
+*.nes
+*.hex
+
+# Temporary files
+*.log
+*.bmp
+
+# Veryl Library
+core/dependencies/
+core/target/
+Veryl.lock

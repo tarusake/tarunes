@@ -2,11 +2,11 @@ VERILATOR := verilator
 VERILATOR_FLAGS := -Wall --trace-fst --Wno-fatal
 
 RTL_DIR := target
-RTL_SRCS = $(wildcard $(RTL_DIR)/*.sv)
 TOP := tarunes_top
 TB_CPP := src/tb_top.cpp
-ROM_HEX ?= helloworld_prg.hex
-CROM_HEX ?= helloworld_chr.hex
+ROM ?= helloworld
+ROM_HEX ?= $(ROM)_prg.hex
+CROM_HEX ?= $(ROM)_chr.hex
 SDL_CFLAGS := $(shell sdl2-config --cflags)
 SDL_LIBS := $(shell sdl2-config --libs)
 
@@ -20,7 +20,7 @@ veryl-build: veryl-fmt
 
 build: veryl-build
 	$(VERILATOR) $(VERILATOR_FLAGS) \
-		--cc $(RTL_SRCS) \
+		--cc -f tarunes.f \
 		--top-module $(TOP) \
 		--exe $(TB_CPP) \
 		-GPROM_PATH='"$(ROM_HEX)"' \
@@ -30,7 +30,7 @@ build: veryl-build
 		-LDFLAGS "$(SDL_LIBS)"
 	$(MAKE) -C obj_dir -f V$(TOP).mk
 
-run:
+run: build
 	./obj_dir/V$(TOP) $(ARGS)
 
 clean:
