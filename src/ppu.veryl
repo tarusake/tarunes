@@ -51,26 +51,26 @@ module ppu (
         24'h000000,
     };
 
-    var palette_color  : logic<24>     ;
-    var palette_ram    : logic<8>  [32];
-    var reg_ctrl       : ppu_ctrl_t    ;
-    var reg_status     : ppu_status_t  ;
-    var reg_w          : logic         ;
-    var reg_v          : logic<16>     ;
-    var ppu_addr_render: logic<14>     ;
-    var visible        : logic         ;
-    var prefetch_first : logic         ;
-    var tile_fetch     : logic         ;
-    var tile_x         : logic<6>      ;
-    var tile_y         : logic<6>      ;
-    var next_tile_x    : logic<6>      ;
-    var next_tile_y    : logic<6>      ;
-    var chr_addr       : logic<14>     ;
-    var plane          : logic<8>  [2] ;
-    var plane_draw     : logic<8>  [2] ;
-    var fine_x         : logic<3>      ;
-    var fine_y_fetch   : logic<3>      ;
-    var color_2bit     : logic<2>      ;
+    var palette_color  : logic       <24>     ;
+    var palette_ram    : logic       <8>  [32];
+    var reg_ctrl       : ppu_ctrl_t           ;
+    var reg_status     : ppu_status_t         ;
+    var reg_w          : logic                ;
+    var reg_v          : logic       <16>     ;
+    var ppu_addr_render: logic       <14>     ;
+    var visible        : logic                ;
+    var prefetch_first : logic                ;
+    var tile_fetch     : logic                ;
+    var tile_x         : logic       <6>      ;
+    var tile_y         : logic       <6>      ;
+    var next_tile_x    : logic       <6>      ;
+    var next_tile_y    : logic       <6>      ;
+    var chr_addr       : logic       <14>     ;
+    var plane          : logic       <8>  [2] ;
+    var plane_draw     : logic       <8>  [2] ;
+    var fine_x         : logic       <3>      ;
+    var fine_y_fetch   : logic       <3>      ;
+    var color_2bit     : logic       <2>      ;
 
     assign visible        = cycle <: VISIBLE_CYCLES && scanline <: VISIBLE_LINES;
     assign prefetch_first = scanline == PRE_RENDER_LINE && cycle >= PREFETCH_CYCLE && cycle <: VISIBLE_CYCLES;
@@ -112,9 +112,9 @@ module ppu (
             cpubus.rdata = 0;
             reg_ctrl     = 0;
             reg_status   = 0;
-            reg_w       = 0;
-            reg_v       = 0;
-            palette_ram = '{default: 8'h00};
+            reg_w        = 0;
+            reg_v        = 0;
+            palette_ram  = '{default: 8'h00};
         } else {
             cpubus.rdata = 0;
 

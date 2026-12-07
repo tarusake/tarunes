@@ -17,15 +17,15 @@ module bus_cpu (
     assign sel_ctrl = cpubus.addr == 16'h4016;
     assign sel_prom = cpubus.addr >= 16'h8000;
 
-    assign prombus.addr    = if sel_prom ? cpubus.addr[14:0] : 'x;
-    assign cpu_ppubus.addr = if sel_ppu ? cpubus.addr[2:0] : 'x;
+    assign prombus.addr    = if sel_prom ? cpubus.addr[14:0] : '0;
+    assign cpu_ppubus.addr = if sel_ppu ? cpubus.addr[2:0] : '0;
     assign ctrlbus.addr    = if sel_ctrl ? 1'b0 : 1'b1;
-    assign wrambus.addr    = if sel_wram ? cpubus.addr[10:0] : 'x;
+    assign wrambus.addr    = if sel_wram ? cpubus.addr[10:0] : '0;
 
-    assign cpu_ppubus.wdata = if sel_ppu ? cpubus.wdata : 'x;
-    assign cpu_ppubus.wen   = if sel_ppu ? cpubus.wen : 'x;
-    assign wrambus.wdata    = if sel_wram ? cpubus.wdata : 'x;
-    assign wrambus.wen      = if sel_wram ? cpubus.wen : 'x;
+    assign cpu_ppubus.wdata = if sel_ppu ? cpubus.wdata : '0;
+    assign cpu_ppubus.wen   = if sel_ppu ? cpubus.wen : '0;
+    assign wrambus.wdata    = if sel_wram ? cpubus.wdata : '0;
+    assign wrambus.wen      = if sel_wram ? cpubus.wen : '0;
     assign ctrlbus.wdata    = cpubus.wdata;
     assign ctrlbus.wen      = if sel_ctrl ? cpubus.wen : 1'b0;
 

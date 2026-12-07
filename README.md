@@ -1,174 +1,118 @@
 # tarunes
 
-Veryl で記述された NES 互換の CPU / PPU / バス / メモリを含むハードウェア設計プロジェクトです。
-6502 を参考にした CPU と NES 風の PPU を Verilator でシミュレーションし、SDL2 ウィンドウに 256x240 の映像を表示できます。
+Verylで記述したNES互換機です。6502互換CPU、背景表示用PPU、メモリ、コントローラを含み、nestestの公式opcodeテストを実行できます。
 
-現在の実装は検証用 ROM を動かすための最小構成です。CPU 命令や PPU レジスタは段階的に実装中です。
+VerilatorとSDL2によるシミュレーションに加え、Tang Nano 20Kへ合成してHDMIへ映像を出力できます。
 
-## プロジェクト構造
+## 使用するブランチ
 
-```text
-tarunes/
-├── Veryl.toml          # Veryl プロジェクト設定
-├── Makefile            # ビルド / ROM 変換 / シミュレーション用 Makefile
-├── nes2hex.py          # iNES ROM から PRG / CHR HEX への変換スクリプト
-├── src/
-│   ├── top.veryl       # トップモジュール
-│   ├── cpu.veryl       # CPU コア
-│   ├── ppu.veryl       # Picture Processing Unit (PPU)
-│   ├── bus_cpu.veryl   # CPU バスデコーダ
-│   ├── bus_ppu.veryl   # PPU バスデコーダ
-│   ├── bus_if.veryl    # バスインターフェース
-│   ├── memory.veryl    # メモリモジュール
-│   ├── tb_top.sv       # SystemVerilog テストベンチ
-│   └── tb_top.cpp      # C++ テストベンチドライバ
-├── target/             # Veryl が生成する RTL (SystemVerilog)
-└── obj_dir/            # Verilator が生成するオブジェクトディレクトリ
-```
+- `book/vol1`: 『VerylでつくるFPGAファミコン』第1巻の完成時点
+- `book/vol2`: 『VerylでつくるFPGAファミコン ～nestest実行編～』第2巻の完成時点
 
-## 必要条件
+第2巻の章ごとの実装は、`book/vol2`のコミット履歴から確認できます。
 
-- [Verilator](https://www.veripool.org/verilator/) (5.0 以上)
-- [Veryl](https://github.com/veryl-lang/veryl) (0.23.0)
-- SDL2 開発パッケージ (`sdl2-config` が使えること)
+## 必要な環境
+
+シミュレーションには次のツールを使います。
+
+- Veryl 0.23.0
+- Verilator 5.0以降
+- SDL2開発パッケージ
 - GNU Make
-- C++17 に対応した GCC または Clang
+- C++17対応のGCCまたはClang
 
-Ubuntu / Debian 系の例:
+Ubuntu／Debian系では、Veryl以外を次のようにインストールできます。
 
 ```bash
 sudo apt install verilator libsdl2-dev make g++
 ```
 
-### Veryl のインストール
-
-Veryl は公式の toolchain installer である `verylup` でインストールできます。
-このプロジェクトではVeryl `0.23.0`を使用しています。
-
-Cargo を使う場合:
+Verylは`verylup`でインストールし、このディレクトリで使用するバージョンを指定します。
 
 ```bash
-cargo install verylup
 verylup install 0.23.0
 verylup override set 0.23.0
 veryl --version
 ```
 
-`veryl --version`で`veryl 0.23.0`と表示されれば準備完了です。
+## ROMの変換
 
-最新の toolchain に更新する場合:
-
-```bash
-verylup update
-```
-
-`verylup` はリリースページからバイナリをダウンロードして `PATH` の通った場所に配置する方法でもインストールできます。
-詳細は [verylup: Veryl toolchain installer](https://veryl-lang.org/blog/verylup-veryl-toolchain-installer/) を参照してください。
-
-## ビルド方法
-
-先に`nes2hex.py`でROMをHEXファイルへ変換してから`make`を実行します。
-デフォルトでは`helloworld_prg.hex`と`helloworld_chr.hex`を読み込みます。
+iNES形式のROMを、内蔵ROMの初期化に使うHEXファイルへ変換します。ROMファイルはリポジトリへ含まれていないため、別途用意してください。
 
 ```bash
-make
+make rom ROM=nestest
 ```
 
-別の ROM を使う場合は、拡張子を除いた名前を `ROM` に指定します。
+`nestest.nes`から次のファイルが生成されます。
+
+- `nestest_prg.hex`: CPUから読むPRG ROM
+- `nestest_chr.hex`: PPUから読むCHR ROM
+
+`nes2hex.py`は、16KiBのNROM-128では同じPRG ROMを二つ並べ、32KiBのHEXへ変換します。
+
+## シミュレーション
+
+変換済みのHEXファイルを指定してビルドし、SDL2ウィンドウで実行します。
 
 ```bash
-make ROM=sample
+make run ROM=nestest
 ```
 
-この場合、変換済みの`sample_prg.hex`と`sample_chr.hex`がVerilatorの`PROM_PATH`／`CROM_PATH`パラメータに渡されます。
+Enterキーをスタートボタンとして使用します。シミュレーションは10フレーム実行され、波形を`wave.fst`へ保存します。
 
-## シミュレーション実行
-
-ビルドとシミュレーションをまとめて実行できます。
+HDMIへ渡す720×480の映像をシミュレーションする場合は、次のオプションを指定します。
 
 ```bash
-make run
+make run ROM=nestest ARGS=--capture-hdmi
 ```
 
-実行すると SDL2 ウィンドウに 256x240 の画面が 2 倍スケールで表示され、10 フレーム分シミュレーションします。
-同時に波形ファイル`wave.fst`が生成されます。GTKWaveなどのツールで可視化できます。
-
-別の ROM を実行する場合:
-
-```bash
-make run ROM=sample
-```
-
-生成物を削除する場合:
+生成物を削除する場合は、次を実行します。
 
 ```bash
 make clean
 ```
 
-## ROM ファイル生成
+## Tang Nano 20K
 
-NES の ROM ファイル (`.nes`) を、シミュレーションで読み込む HEX 形式に変換できます。
-
-```bash
-./nes2hex.py <input.nes>
-```
-
-例:
+FPGA版はGOWIN EDAの`gw_sh`を使い、Verylの生成、ROM変換、合成、配置配線、ビットストリーム生成をまとめて実行します。
 
 ```bash
-./nes2hex.py helloworld.nes
+make tangnano20k ROM=nestest
 ```
 
-出力:
+生成されるビットストリームは次の場所にあります。
 
-- `helloworld_prg.hex`: CPU 側の PRG ROM
-- `helloworld_chr.hex`: PPU 側の CHR ROM
+```text
+tarunes_tangnano20k/build/tarunes_tangnano20k/impl/pnr/tarunes_tangnano20k.fs
+```
 
-CHR RAM タイプの ROM は CHR ROM を含まないため、`*_chr.hex` は生成されません。
+Tang Nano 20KではS2ボタンをスタートボタンとして使用し、映像はGOWINのDVI TX IPからHDMIへ出力します。
 
-## PPU (Picture Processing Unit)
+## 主なディレクトリ
 
-`src/ppu.veryl` は以下の機能を提供します。
+```text
+tarunes/
+├── src/                    # Veryl本体とシミュレーション用C++
+├── tarunes_tangnano20k/   # Tang Nano 20K用wrapper、制約、Tcl
+├── Makefile
+├── Veryl.toml
+└── nes2hex.py
+```
 
-- バックグラウンドレンダリング
-- VRAM / CHR ROM アクセス制御
-- Palette RAM と NES パレットによる RGB 出力
-- 画面出力タイミング生成
+`veryl build`が生成するSystemVerilogは`target/`へ、Verilatorの生成物は`obj_dir/`へ出力されます。ビルド対象のSystemVerilogは`tarunes.f`のファイルリストから読み込みます。
 
-CPU からは `$2006` / `$2007` 相当のレジスタ経由で VRAM / Palette RAM にアクセスします。PPU のレンダリング経路は CHR ROM と VRAM を参照し、トップモジュールから `pixel_r` / `pixel_g` / `pixel_b` を出力します。
+## 実装範囲
 
-## CPU
+- 6502の公式opcode
+- 2KiB WRAM
+- 背景表示用PPU、VRAM、CHR ROM、パレット
+- VBlank flagとNMI
+- `$4016`の1Pコントローラ入力
+- Verilator／SDL2シミュレーション
+- Tang Nano 20KとHDMI出力
 
-`src/cpu.veryl` は、検証用 ROM を動かすために必要な 6502 系命令を部分的に実装しています。
-
-- `SEI`
-- `TXS`
-- `INX`
-- `DEY`
-- `LDA #imm`
-- `LDX #imm`
-- `LDY #imm`
-- `STA abs`
-- `LDA abs,X`
-- `BNE`
-- `JMP abs`
-
-未実装命令はログに Unknown Opcode として表示されます。
-
-## メモリマップ
-
-CPU 側:
-
-- `$0000-$1FFF`: WRAM
-- `$2000-$2007`: PPU レジスタ
-- `$8000-$FFFF`: PRG ROM
-
-PPU 側:
-
-- `$0000-$1FFF`: CHR ROM
-- `$2000-$3EFF`: VRAM
-- `$3F00-$3F1F`: Palette RAM
+OAM DMA、スプライト表示、非公式opcode、mapperには対応していません。
 
 ## ライセンス
 
-このプロジェクトは MIT ライセンスの下で公開されています。
+このプロジェクトはMIT Licenseの下で公開されています。

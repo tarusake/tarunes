@@ -442,7 +442,7 @@ module cpu (
             cpu_state_t::EXEC: {
                 case (decoded_inst) {
                     inst_t::JSR: {
-                        let return_pc: logic<16> = reg_pc + 16'd2;
+                        let return_pc   : logic<16> = reg_pc + 16'd2;
                         cpubus.addr  = {8'h01, reg_sp};
                         cpubus.wdata = return_pc[15:8];
                         cpubus.wen   = 1'b1;
