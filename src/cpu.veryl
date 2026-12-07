@@ -4,38 +4,147 @@ module cpu (
     cpubus: modport bus_if::<8, 16>::master,
 ) {
     // CPU Registers
-    var reg_a : logic<8> ; // Accumulator
-    var reg_x : logic<8> ; // X register
-    var reg_y : logic<8> ; // Y register
-    var reg_sp: logic<8> ; // Stack pointer
-    var reg_pc: logic<16>; // Program counter
-    var reg_p : logic<8> ; // Status Register
+    struct cpu_status_t {
+        negative         : logic,
+        overflow         : logic,
+        unused           : logic,
+        break_flag       : logic,
+        decimal          : logic,
+        interrupt_disable: logic,
+        zero             : logic,
+        carry            : logic,
+    }
+
+    var reg_a : logic       <8> ; // Accumulator
+    var reg_x : logic       <8> ; // X register
+    var reg_y : logic       <8> ; // Y register
+    var reg_sp: logic       <8> ; // Stack pointer
+    var reg_pc: logic       <16>; // Program counter
+    var reg_p : cpu_status_t    ; // Status Register
 
     // メモリレイテンシ待ちフラグ
     var mem_ready: logic;
 
     // opcode
-    var opcode: logic<8>;
-    var op1   : logic<8>;
+    var op1     : logic<8> ;
+    var op2     : logic<8> ;
+    var inst_len: logic<16>;
 
-    // CPU Inst(only helloworld)
-    enum opcode_t: logic<8> {
-        // Register Control
-        SEI = 8'h78,
-        TXS = 8'h9A,
-        INX = 8'hE8,
-        DEY = 8'h88,
-        // Load & Store
-        LDA_IMM = 8'hA9,
-        LDA_ABX = 8'hBD,
-        LDX_IMM = 8'hA2,
-        LDY_IMM = 8'hA0,
-        STA_ABS = 8'h8D,
-        // Branch
-        BNE = 8'hD0,
-        // JMP
-        JMP_ABS = 8'h4C,
+    enum inst_t {
+        INVALID,
+        SEI,
+        SEC,
+        CLD,
+        CLC,
+        TXS,
+        TAY,
+        INX,
+        INY,
+        INC,
+        DEX,
+        DEY,
+        LDA,
+        LDX,
+        LDY,
+        CPX,
+        CMP,
+        AND,
+        ADC,
+        STA,
+        STX,
+        STY,
+        BIT,
+        BCC,
+        BCS,
+        BNE,
+        BEQ,
+        BPL,
+        BMI,
+        BVC,
+        BVS,
+        JMP,
     }
+    var decoded_inst: inst_t;
+
+    enum addr_mode_t {
+        IMPLIED,
+        IMM,
+        ZP,
+        ZPX,
+        ABS,
+        ABSX,
+        ABSY,
+        INDX,
+        INDY,
+        REL,
+    }
+    var addr_mode: addr_mode_t;
+
+    struct inst_info_t {
+        opcode   : logic      <8> ,
+        inst_kind: inst_t         ,
+        mode     : addr_mode_t    ,
+        len      : logic      <16>,
+    }
+    const DECODE_TABLE: inst_info_t [57] = '{
+        inst_info_t'{opcode: 8'h78, inst_kind: inst_t::SEI, mode: addr_mode_t::IMPLIED, len: 1,},
+        inst_info_t'{opcode: 8'h38, inst_kind: inst_t::SEC, mode: addr_mode_t::IMPLIED, len: 1,},
+        inst_info_t'{opcode: 8'hD8, inst_kind: inst_t::CLD, mode: addr_mode_t::IMPLIED, len: 1,},
+        inst_info_t'{opcode: 8'h18, inst_kind: inst_t::CLC, mode: addr_mode_t::IMPLIED, len: 1,},
+        inst_info_t'{opcode: 8'h9A, inst_kind: inst_t::TXS, mode: addr_mode_t::IMPLIED, len: 1,},
+        inst_info_t'{opcode: 8'hA8, inst_kind: inst_t::TAY, mode: addr_mode_t::IMPLIED, len: 1,},
+        inst_info_t'{opcode: 8'hE8, inst_kind: inst_t::INX, mode: addr_mode_t::IMPLIED, len: 1,},
+        inst_info_t'{opcode: 8'hC8, inst_kind: inst_t::INY, mode: addr_mode_t::IMPLIED, len: 1,},
+        inst_info_t'{opcode: 8'hE6, inst_kind: inst_t::INC, mode: addr_mode_t::ZP, len: 2,},
+        inst_info_t'{opcode: 8'hF6, inst_kind: inst_t::INC, mode: addr_mode_t::ZPX, len: 2,},
+        inst_info_t'{opcode: 8'hEE, inst_kind: inst_t::INC, mode: addr_mode_t::ABS, len: 3,},
+        inst_info_t'{opcode: 8'hFE, inst_kind: inst_t::INC, mode: addr_mode_t::ABSX, len: 3,},
+        inst_info_t'{opcode: 8'hCA, inst_kind: inst_t::DEX, mode: addr_mode_t::IMPLIED, len: 1,},
+        inst_info_t'{opcode: 8'h88, inst_kind: inst_t::DEY, mode: addr_mode_t::IMPLIED, len: 1,},
+        inst_info_t'{opcode: 8'hA9, inst_kind: inst_t::LDA, mode: addr_mode_t::IMM, len: 2,},
+        inst_info_t'{opcode: 8'hA5, inst_kind: inst_t::LDA, mode: addr_mode_t::ZP, len: 2,},
+        inst_info_t'{opcode: 8'hB5, inst_kind: inst_t::LDA, mode: addr_mode_t::ZPX, len: 2,},
+        inst_info_t'{opcode: 8'hAD, inst_kind: inst_t::LDA, mode: addr_mode_t::ABS, len: 3,},
+        inst_info_t'{opcode: 8'hBD, inst_kind: inst_t::LDA, mode: addr_mode_t::ABSX, len: 3,},
+        inst_info_t'{opcode: 8'hB9, inst_kind: inst_t::LDA, mode: addr_mode_t::ABSY, len: 3,},
+        inst_info_t'{opcode: 8'hA1, inst_kind: inst_t::LDA, mode: addr_mode_t::INDX, len: 2,},
+        inst_info_t'{opcode: 8'hB1, inst_kind: inst_t::LDA, mode: addr_mode_t::INDY, len: 2,},
+        inst_info_t'{opcode: 8'hA2, inst_kind: inst_t::LDX, mode: addr_mode_t::IMM, len: 2,},
+        inst_info_t'{opcode: 8'hA0, inst_kind: inst_t::LDY, mode: addr_mode_t::IMM, len: 2,},
+        inst_info_t'{opcode: 8'hE0, inst_kind: inst_t::CPX, mode: addr_mode_t::IMM, len: 2,},
+        inst_info_t'{opcode: 8'hC9, inst_kind: inst_t::CMP, mode: addr_mode_t::IMM, len: 2,},
+        inst_info_t'{opcode: 8'hC5, inst_kind: inst_t::CMP, mode: addr_mode_t::ZP, len: 2,},
+        inst_info_t'{opcode: 8'hD5, inst_kind: inst_t::CMP, mode: addr_mode_t::ZPX, len: 2,},
+        inst_info_t'{opcode: 8'hCD, inst_kind: inst_t::CMP, mode: addr_mode_t::ABS, len: 3,},
+        inst_info_t'{opcode: 8'hDD, inst_kind: inst_t::CMP, mode: addr_mode_t::ABSX, len: 3,},
+        inst_info_t'{opcode: 8'hD9, inst_kind: inst_t::CMP, mode: addr_mode_t::ABSY, len: 3,},
+        inst_info_t'{opcode: 8'hC1, inst_kind: inst_t::CMP, mode: addr_mode_t::INDX, len: 2,},
+        inst_info_t'{opcode: 8'hD1, inst_kind: inst_t::CMP, mode: addr_mode_t::INDY, len: 2,},
+        inst_info_t'{opcode: 8'h29, inst_kind: inst_t::AND, mode: addr_mode_t::IMM, len: 2,},
+        inst_info_t'{opcode: 8'h69, inst_kind: inst_t::ADC, mode: addr_mode_t::IMM, len: 2,},
+        inst_info_t'{opcode: 8'h25, inst_kind: inst_t::AND, mode: addr_mode_t::ZP, len: 2,},
+        inst_info_t'{opcode: 8'h35, inst_kind: inst_t::AND, mode: addr_mode_t::ZPX, len: 2,},
+        inst_info_t'{opcode: 8'h2D, inst_kind: inst_t::AND, mode: addr_mode_t::ABS, len: 3,},
+        inst_info_t'{opcode: 8'h3D, inst_kind: inst_t::AND, mode: addr_mode_t::ABSX, len: 3,},
+        inst_info_t'{opcode: 8'h39, inst_kind: inst_t::AND, mode: addr_mode_t::ABSY, len: 3,},
+        inst_info_t'{opcode: 8'h24, inst_kind: inst_t::BIT, mode: addr_mode_t::ZP, len: 2,},
+        inst_info_t'{opcode: 8'h2C, inst_kind: inst_t::BIT, mode: addr_mode_t::ABS, len: 3,},
+        inst_info_t'{opcode: 8'h85, inst_kind: inst_t::STA, mode: addr_mode_t::ZP, len: 2,},
+        inst_info_t'{opcode: 8'h8D, inst_kind: inst_t::STA, mode: addr_mode_t::ABS, len: 3,},
+        inst_info_t'{opcode: 8'h8E, inst_kind: inst_t::STX, mode: addr_mode_t::ABS, len: 3,},
+        inst_info_t'{opcode: 8'h84, inst_kind: inst_t::STY, mode: addr_mode_t::ZP, len: 2,},
+        inst_info_t'{opcode: 8'h94, inst_kind: inst_t::STY, mode: addr_mode_t::ZPX, len: 2,},
+        inst_info_t'{opcode: 8'h8C, inst_kind: inst_t::STY, mode: addr_mode_t::ABS, len: 3,},
+        inst_info_t'{opcode: 8'h90, inst_kind: inst_t::BCC, mode: addr_mode_t::REL, len: 2,},
+        inst_info_t'{opcode: 8'hB0, inst_kind: inst_t::BCS, mode: addr_mode_t::REL, len: 2,},
+        inst_info_t'{opcode: 8'hD0, inst_kind: inst_t::BNE, mode: addr_mode_t::REL, len: 2,},
+        inst_info_t'{opcode: 8'hF0, inst_kind: inst_t::BEQ, mode: addr_mode_t::REL, len: 2,},
+        inst_info_t'{opcode: 8'h10, inst_kind: inst_t::BPL, mode: addr_mode_t::REL, len: 2,},
+        inst_info_t'{opcode: 8'h30, inst_kind: inst_t::BMI, mode: addr_mode_t::REL, len: 2,},
+        inst_info_t'{opcode: 8'h50, inst_kind: inst_t::BVC, mode: addr_mode_t::REL, len: 2,},
+        inst_info_t'{opcode: 8'h70, inst_kind: inst_t::BVS, mode: addr_mode_t::REL, len: 2,},
+        inst_info_t'{opcode: 8'h4C, inst_kind: inst_t::JMP, mode: addr_mode_t::ABS, len: 3,},
+    };
 
     enum cpu_state_t {
         RESET0,
@@ -46,24 +155,53 @@ module cpu (
         DECODE,
         OP1,
         OP2,
+        OP3,
+        OP4,
         EXEC,
+        MODIFY_WRITE_BACK,
     }
     var state: cpu_state_t;
 
     function debug_cpu_state_str (
-        state: input cpu_state_t,
+        debug_state: input cpu_state_t,
     ) -> logic<64> {
-        case (state) {
-            cpu_state_t::RESET0: return "RESET0";
-            cpu_state_t::RESET1: return "RESET1";
-            cpu_state_t::RESET2: return "RESET2";
-            cpu_state_t::RESET3: return "RESET3";
-            cpu_state_t::FETCH : return "FETCH";
-            cpu_state_t::DECODE: return "DECODE";
-            cpu_state_t::OP1   : return "OP1";
-            cpu_state_t::OP2   : return "OP2";
-            cpu_state_t::EXEC  : return "EXEC";
+        case (debug_state) {
+            cpu_state_t::RESET0           : return "RESET0";
+            cpu_state_t::RESET1           : return "RESET1";
+            cpu_state_t::RESET2           : return "RESET2";
+            cpu_state_t::RESET3           : return "RESET3";
+            cpu_state_t::FETCH            : return "FETCH";
+            cpu_state_t::DECODE           : return "DECODE";
+            cpu_state_t::OP1              : return "OP1";
+            cpu_state_t::OP2              : return "OP2";
+            cpu_state_t::OP3              : return "OP3";
+            cpu_state_t::OP4              : return "OP4";
+            cpu_state_t::EXEC             : return "EXEC";
+            cpu_state_t::MODIFY_WRITE_BACK: return "MODIFY";
+            default                       : return "UNKNOWN";
         }
+    }
+
+    function invalid_inst_info (
+        raw_opcode: input logic<8>,
+    ) -> inst_info_t {
+        var ret          : inst_info_t;
+        ret.opcode    = raw_opcode;
+        ret.inst_kind = inst_t::INVALID;
+        ret.mode      = addr_mode_t::IMPLIED;
+        ret.len       = 1;
+        return ret;
+    }
+
+    function decode_opcode (
+        raw_opcode: input logic<8>,
+    ) -> inst_info_t {
+        for i in 0..$size(DECODE_TABLE) {
+            if (DECODE_TABLE[i].opcode == raw_opcode) {
+                return DECODE_TABLE[i];
+            }
+        }
+        return invalid_inst_info(raw_opcode);
     }
 
     let _state_debug: logic<64> = debug_cpu_state_str(state);
@@ -81,8 +219,11 @@ module cpu (
             reg_p        = 8'h24; // bit[5]=1,bit[2]=1
             reg_pc       = 0;
             mem_ready    = 0;
-            opcode       = 0;
             op1          = 0;
+            op2          = 0;
+            inst_len     = 0;
+            decoded_inst = inst_t::INVALID;
+            addr_mode    = addr_mode_t::IMPLIED;
         } else {
             case state {
                 // 0xFFFCをセット
@@ -118,84 +259,160 @@ module cpu (
                     }
                 }
                 cpu_state_t::DECODE: {
-                    opcode = cpubus.rdata;
+                    let inst_info   : inst_info_t = decode_opcode(cpubus.rdata);
+                    decoded_inst = inst_info.inst_kind;
+                    addr_mode    = inst_info.mode;
+                    inst_len     = inst_info.len;
 
-                    case (cpubus.rdata) {
-                        // IRQフラグ無効
-                        // ただし割り込み未実装のため現時点では意味はない
-                        opcode_t::SEI: {
-                            $display("[DECODE] PC=%04h OPCODE=SEI", reg_pc);
-                            reg_p[2] = 1'b1;
-                            state    = cpu_state_t::FETCH;
-                            reg_pc   = reg_pc + 1;
-                        }
+                    if (inst_info.inst_kind == inst_t::INVALID) {
+                        $display("[DECODE] Unknown Opcode : PC=%04h OPCODE=%02h", reg_pc, inst_info.opcode);
+                    } else {
+                        case (inst_info.mode) {
+                            addr_mode_t::IMPLIED: {
+                                case (inst_info.inst_kind) {
+                                    // IRQフラグ無効
+                                    // ただし割り込み未実装のため現時点では意味はない
+                                    inst_t::SEI: {
+                                        $display("[DECODE] PC=%04h OPCODE=SEI", reg_pc);
+                                        reg_p.interrupt_disable = 1'b1;
+                                        state                   = cpu_state_t::FETCH;
+                                        reg_pc                  = reg_pc + inst_info.len;
+                                    }
 
-                        opcode_t::TXS: {
-                            $display("[DECODE] PC=%04h OPCODE=TXS", reg_pc);
-                            reg_sp = reg_x;
-                            // TXSはフラグ更新しない
-                            state  = cpu_state_t::FETCH;
-                            reg_pc = reg_pc + 1;
-                        }
+                                    inst_t::SEC: {
+                                        $display("[DECODE] PC=%04h OPCODE=SEC", reg_pc);
+                                        reg_p.carry = 1'b1;
+                                        state       = cpu_state_t::FETCH;
+                                        reg_pc      = reg_pc + inst_info.len;
+                                    }
 
-                        opcode_t::INX: {
-                            $display("[DECODE] PC=%04h OPCODE=INX", reg_pc);
-                            let result  : logic<8> = reg_x + 1;
-                            reg_x    = result;
-                            reg_p[1] = (result == 0);
-                            reg_p[7] = result[7];
-                            state    = cpu_state_t::FETCH;
-                            reg_pc   = reg_pc + 1;
-                        }
+                                    inst_t::CLD: {
+                                        $display("[DECODE] PC=%04h OPCODE=CLD", reg_pc);
+                                        reg_p.decimal = 1'b0;
+                                        state         = cpu_state_t::FETCH;
+                                        reg_pc        = reg_pc + inst_info.len;
+                                    }
 
-                        opcode_t::DEY: {
-                            $display("[DECODE] PC=%04h OPCODE=DEY", reg_pc);
-                            let result  : logic<8> = reg_y - 1;
-                            reg_y    = result;
-                            reg_p[1] = (result == 0);
-                            reg_p[7] = result[7];
-                            state    = cpu_state_t::FETCH;
-                            reg_pc   = reg_pc + 1;
-                        }
+                                    inst_t::CLC: {
+                                        $display("[DECODE] PC=%04h OPCODE=CLC", reg_pc);
+                                        reg_p.carry = 1'b0;
+                                        state       = cpu_state_t::FETCH;
+                                        reg_pc      = reg_pc + inst_info.len;
+                                    }
 
-                        // 即値命令
-                        opcode_t::LDA_IMM, opcode_t::LDX_IMM, opcode_t::LDY_IMM, opcode_t::BNE: {
-                            cpubus.addr = reg_pc + 1;
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::EXEC;
+                                    inst_t::TXS: {
+                                        $display("[DECODE] PC=%04h OPCODE=TXS", reg_pc);
+                                        reg_sp = reg_x;
+                                        // TXSはフラグ更新しない
+                                        state  = cpu_state_t::FETCH;
+                                        reg_pc = reg_pc + inst_info.len;
+                                    }
+
+                                    inst_t::TAY: {
+                                        reg_y          = reg_a;
+                                        reg_p.zero     = reg_a == 0;
+                                        reg_p.negative = reg_a[7];
+                                        state          = cpu_state_t::FETCH;
+                                        reg_pc         = reg_pc + inst_info.len;
+                                    }
+
+                                    inst_t::INX: {
+                                        $display("[DECODE] PC=%04h OPCODE=INX", reg_pc);
+                                        let result        : logic<8> = reg_x + 1;
+                                        reg_x          = result;
+                                        reg_p.zero     = (result == 0);
+                                        reg_p.negative = result[7];
+                                        state          = cpu_state_t::FETCH;
+                                        reg_pc         = reg_pc + inst_info.len;
+                                    }
+
+                                    inst_t::INY: {
+                                        $display("[DECODE] PC=%04h OPCODE=INY", reg_pc);
+                                        let result        : logic<8> = reg_y + 1;
+                                        reg_y          = result;
+                                        reg_p.zero     = (result == 0);
+                                        reg_p.negative = result[7];
+                                        state          = cpu_state_t::FETCH;
+                                        reg_pc         = reg_pc + inst_info.len;
+                                    }
+
+                                    inst_t::DEX: {
+                                        $display("[DECODE] PC=%04h OPCODE=DEX", reg_pc);
+                                        let result        : logic<8> = reg_x - 1;
+                                        reg_x          = result;
+                                        reg_p.zero     = (result == 0);
+                                        reg_p.negative = result[7];
+                                        state          = cpu_state_t::FETCH;
+                                        reg_pc         = reg_pc + inst_info.len;
+                                    }
+
+                                    inst_t::DEY: {
+                                        $display("[DECODE] PC=%04h OPCODE=DEY", reg_pc);
+                                        let result        : logic<8> = reg_y - 1;
+                                        reg_y          = result;
+                                        reg_p.zero     = (result == 0);
+                                        reg_p.negative = result[7];
+                                        state          = cpu_state_t::FETCH;
+                                        reg_pc         = reg_pc + inst_info.len;
+                                    }
+
+                                    default: {
+                                        state = cpu_state_t::FETCH;
+                                    }
+                                }
                             }
-                        }
-
-                        // それ以上の命令
-                        opcode_t::STA_ABS, opcode_t::LDA_ABX, opcode_t::JMP_ABS: {
-                            cpubus.addr = reg_pc + 1;
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::OP1;
+                            addr_mode_t::IMM, addr_mode_t::ZP, addr_mode_t::ZPX, addr_mode_t::INDX, addr_mode_t::INDY,
+                            addr_mode_t::REL: {
+                                cpubus.addr = reg_pc + 1;
+                                mem_ready   = 1;
+                                if (mem_ready) {
+                                    mem_ready = 0;
+                                    // STA_ZPはoperandをそのまま書き込み先にできるが、
+                                    // BIT/ANDのZP系はoperandが指すメモリ値を読む必要がある。
+                                    if (inst_info.inst_kind == inst_t::BIT
+                                        || (inst_info.inst_kind == inst_t::LDA && inst_info.mode != addr_mode_t::IMM)
+                                        || (inst_info.inst_kind == inst_t::CMP && inst_info.mode != addr_mode_t::IMM)
+                                        || inst_info.inst_kind == inst_t::INC
+                                        || (inst_info.inst_kind == inst_t::AND && inst_info.mode != addr_mode_t::IMM)) {
+                                        state = cpu_state_t::OP2;
+                                    } else {
+                                        state = cpu_state_t::EXEC;
+                                    }
+                                }
                             }
-                        }
 
-                        default: {
-                            $display("[DECODE] Unknown Opcode : PC=%04h OPCODE=%02h", reg_pc, cpubus.rdata);
+                            addr_mode_t::ABS, addr_mode_t::ABSX, addr_mode_t::ABSY: {
+                                cpubus.addr = reg_pc + 1;
+                                mem_ready   = 1;
+                                if (mem_ready) {
+                                    mem_ready = 0;
+                                    state     = cpu_state_t::OP1;
+                                }
+                            }
+                            default: {
+                                state = cpu_state_t::FETCH;
+                            }
                         }
                     }
                 }
 
                 cpu_state_t::OP1: {
-                    case (opcode) {
-                        opcode_t::STA_ABS, opcode_t::JMP_ABS: {
+                    case (addr_mode) {
+                        addr_mode_t::ABS: {
                             op1         = cpubus.rdata;
                             cpubus.addr = reg_pc + 2;
                             mem_ready   = 1;
                             if (mem_ready) {
                                 mem_ready = 0;
-                                state     = cpu_state_t::EXEC;
+                                if (decoded_inst == inst_t::LDA || decoded_inst == inst_t::BIT || decoded_inst
+                                    == inst_t::CMP || decoded_inst == inst_t::INC || decoded_inst == inst_t::AND) {
+                                    state = cpu_state_t::OP2;
+                                } else {
+                                    state = cpu_state_t::EXEC;
+                                }
                             }
                         }
-                        opcode_t::LDA_ABX: {
+                        addr_mode_t::ABSX: {
                             op1         = cpubus.rdata;
                             cpubus.addr = reg_pc + 2;
                             mem_ready   = 1;
@@ -204,12 +421,65 @@ module cpu (
                                 state     = cpu_state_t::OP2;
                             }
                         }
+                        addr_mode_t::ABSY: {
+                            op1         = cpubus.rdata;
+                            cpubus.addr = reg_pc + 2;
+                            mem_ready   = 1;
+                            if (mem_ready) {
+                                mem_ready = 0;
+                                state     = cpu_state_t::OP2;
+                            }
+                        }
+                        default: {
+                            state = cpu_state_t::FETCH;
+                        }
                     }
                 }
 
                 cpu_state_t::OP2: {
-                    case (opcode) {
-                        opcode_t::LDA_ABX: {
+                    case (addr_mode) {
+                        addr_mode_t::ZP: {
+                            // BIT/AND ZP用: $00xxを読ませ、次のEXECで返ってきた値を使う。
+                            cpubus.addr = {8'h00, cpubus.rdata};
+                            mem_ready   = 1;
+                            if (mem_ready) {
+                                mem_ready = 0;
+                                state     = cpu_state_t::EXEC;
+                            }
+                        }
+                        addr_mode_t::ZPX: {
+                            cpubus.addr = {8'h00, cpubus.rdata + reg_x};
+                            mem_ready   = 1;
+                            if (mem_ready) {
+                                mem_ready = 0;
+                                state     = cpu_state_t::EXEC;
+                            }
+                        }
+                        addr_mode_t::INDX: {
+                            cpubus.addr = {8'h00, cpubus.rdata + reg_x};
+                            mem_ready   = 1;
+                            if (mem_ready) {
+                                mem_ready = 0;
+                                state     = cpu_state_t::OP3;
+                            }
+                        }
+                        addr_mode_t::INDY: {
+                            cpubus.addr = {8'h00, cpubus.rdata};
+                            mem_ready   = 1;
+                            if (mem_ready) {
+                                mem_ready = 0;
+                                state     = cpu_state_t::OP3;
+                            }
+                        }
+                        addr_mode_t::ABS: {
+                            cpubus.addr = {cpubus.rdata, op1};
+                            mem_ready   = 1;
+                            if (mem_ready) {
+                                mem_ready = 0;
+                                state     = cpu_state_t::EXEC;
+                            }
+                        }
+                        addr_mode_t::ABSX: {
                             cpubus.addr = {cpubus.rdata, op1} + reg_x;
                             mem_ready   = 1;
                             if (mem_ready) {
@@ -217,65 +487,223 @@ module cpu (
                                 state     = cpu_state_t::EXEC;
                             }
                         }
+                        addr_mode_t::ABSY: {
+                            cpubus.addr = {cpubus.rdata, op1} + reg_y;
+                            mem_ready   = 1;
+                            if (mem_ready) {
+                                mem_ready = 0;
+                                state     = cpu_state_t::EXEC;
+                            }
+                        }
+                        default: {
+                            state = cpu_state_t::FETCH;
+                        }
+                    }
+                }
+
+                cpu_state_t::OP3: {
+                    case (addr_mode) {
+                        addr_mode_t::INDX, addr_mode_t::INDY: {
+                            op1         = cpubus.rdata;
+                            cpubus.addr = {8'h00, cpubus.addr[7:0] + 8'd1};
+                            mem_ready   = 1;
+                            if (mem_ready) {
+                                mem_ready = 0;
+                                state     = cpu_state_t::OP4;
+                            }
+                        }
+                        default: {
+                            state = cpu_state_t::FETCH;
+                        }
+                    }
+                }
+
+                cpu_state_t::OP4: {
+                    case (addr_mode) {
+                        addr_mode_t::INDX: {
+                            cpubus.addr = {cpubus.rdata, op1};
+                            mem_ready   = 1;
+                            if (mem_ready) {
+                                mem_ready = 0;
+                                state     = cpu_state_t::EXEC;
+                            }
+                        }
+                        addr_mode_t::INDY: {
+                            cpubus.addr = {cpubus.rdata, op1} + reg_y;
+                            mem_ready   = 1;
+                            if (mem_ready) {
+                                mem_ready = 0;
+                                state     = cpu_state_t::EXEC;
+                            }
+                        }
+                        default: {
+                            state = cpu_state_t::FETCH;
+                        }
                     }
                 }
 
                 cpu_state_t::EXEC: {
-                    case (opcode) {
-                        // Z=0なら分岐する
-                        opcode_t::BNE: {
-                            $display("[EXECUTE] PC=%04h OPCODE=BNE", reg_pc);
-                            if (reg_p[1] == 0) {
-                                reg_pc = $signed(reg_pc) + 2 + {cpubus.rdata[7] repeat 8, cpubus.rdata};
+                    case (decoded_inst) {
+                        inst_t::BCC, inst_t::BCS, inst_t::BNE, inst_t::BEQ, inst_t::BPL, inst_t::BMI, inst_t::BVC,
+                        inst_t::BVS: {
+                            let branch: logic = case decoded_inst {
+                                inst_t::BCC: !reg_p.carry,
+                                inst_t::BCS: reg_p.carry,
+                                inst_t::BNE: !reg_p.zero,
+                                inst_t::BEQ: reg_p.zero,
+                                inst_t::BPL: !reg_p.negative,
+                                inst_t::BMI: reg_p.negative,
+                                inst_t::BVC: !reg_p.overflow,
+                                default    : reg_p.overflow,
+                            };
+                            if (branch) {
+                                // 8bitの引数をsigned 16bitへ代入して符号拡張する
+                                let offset: signed logic<16> = $signed(cpubus.rdata);
+                                reg_pc = reg_pc + 16'd2 + offset;
                             } else {
-                                reg_pc = reg_pc + 2;
+                                reg_pc = reg_pc + 16'd2;
                             }
                             state = cpu_state_t::FETCH;
                         }
 
-                        opcode_t::JMP_ABS: {
+                        inst_t::JMP: {
                             $display("[EXECUTE] PC=%04h OPCODE=JMP_ABS", reg_pc);
                             reg_pc = {cpubus.rdata, op1};
                             state  = cpu_state_t::FETCH;
                         }
 
-                        opcode_t::LDA_IMM, opcode_t::LDA_ABX: {
+                        inst_t::LDA: {
                             $display("[EXECUTE] PC=%04h LDA_XXX", reg_pc);
-                            reg_a    = cpubus.rdata;
-                            reg_p[1] = (cpubus.rdata == 0);
-                            reg_p[7] = cpubus.rdata[7];
-                            if (opcode == opcode_t::LDA_IMM) {
-                                reg_pc = reg_pc + 2;
-                            } else {
-                                reg_pc = reg_pc + 3;
-                            }
-                            state = cpu_state_t::FETCH;
+                            reg_a          = cpubus.rdata;
+                            reg_p.zero     = (cpubus.rdata == 0);
+                            reg_p.negative = cpubus.rdata[7];
+                            reg_pc         = reg_pc + inst_len;
+                            state          = cpu_state_t::FETCH;
                         }
-                        opcode_t::LDX_IMM: {
+                        inst_t::LDX: {
                             $display("[EXECUTE] PC=%04h LDX_IMM", reg_pc);
-                            reg_x    = cpubus.rdata;
-                            reg_p[1] = (cpubus.rdata == 0);
-                            reg_p[7] = cpubus.rdata[7];
-                            reg_pc   = reg_pc + 2;
-                            state    = cpu_state_t::FETCH;
+                            reg_x          = cpubus.rdata;
+                            reg_p.zero     = (cpubus.rdata == 0);
+                            reg_p.negative = cpubus.rdata[7];
+                            reg_pc         = reg_pc + inst_len;
+                            state          = cpu_state_t::FETCH;
                         }
-                        opcode_t::LDY_IMM: {
+                        inst_t::LDY: {
                             $display("[EXECUTE] PC=%04h LDY_IMM", reg_pc);
-                            reg_y    = cpubus.rdata;
-                            reg_p[1] = (cpubus.rdata == 0);
-                            reg_p[7] = cpubus.rdata[7];
-                            reg_pc   = reg_pc + 2;
-                            state    = cpu_state_t::FETCH;
+                            reg_y          = cpubus.rdata;
+                            reg_p.zero     = (cpubus.rdata == 0);
+                            reg_p.negative = cpubus.rdata[7];
+                            reg_pc         = reg_pc + inst_len;
+                            state          = cpu_state_t::FETCH;
                         }
-                        opcode_t::STA_ABS: {
-                            $display("[EXECUTE] PC=%04h OPCODE=STA_ABS", reg_pc);
-                            cpubus.addr  = {cpubus.rdata, op1};
+                        inst_t::CPX: {
+                            $display("[EXECUTE] PC=%04h CPX_IMM", reg_pc);
+                            let result        : logic<8> = reg_x - cpubus.rdata;
+                            reg_p.carry    = (reg_x >= cpubus.rdata);
+                            reg_p.zero     = (result == 0);
+                            reg_p.negative = result[7];
+                            reg_pc         = reg_pc + inst_len;
+                            state          = cpu_state_t::FETCH;
+                        }
+                        inst_t::CMP: {
+                            $display("[EXECUTE] PC=%04h OPCODE=CMP", reg_pc);
+                            let result        : logic<8> = reg_a - cpubus.rdata;
+                            reg_p.carry    = (reg_a >= cpubus.rdata);
+                            reg_p.zero     = (result == 0);
+                            reg_p.negative = result[7];
+                            reg_pc         = reg_pc + inst_len;
+                            state          = cpu_state_t::FETCH;
+                        }
+                        inst_t::INC: {
+                            $display("[EXECUTE] PC=%04h OPCODE=INC", reg_pc);
+                            let result        : logic<8> = cpubus.rdata + 1;
+                            cpubus.wdata   = cpubus.rdata;
+                            cpubus.wen     = 1'b1;
+                            op2            = result;
+                            reg_p.zero     = (result == 0);
+                            reg_p.negative = result[7];
+                            state          = cpu_state_t::MODIFY_WRITE_BACK;
+                        }
+                        inst_t::AND: {
+                            $display("[EXECUTE] PC=%04h OPCODE=AND", reg_pc);
+                            let result        : logic<8> = reg_a & cpubus.rdata;
+                            reg_a          = result;
+                            reg_p.zero     = (result == 0);
+                            reg_p.negative = result[7];
+                            reg_pc         = reg_pc + inst_len;
+                            state          = cpu_state_t::FETCH;
+                        }
+                        inst_t::ADC: {
+                            let data: logic<8> = cpubus.rdata;
+                            // bit 8をcarryとして残す
+                            let sum           : logic<9> = {1'b0, reg_a} + {1'b0, data} + reg_p.carry;
+                            let result        : logic<8> = sum[7:0];
+                            let same_sign     : logic    = reg_a[7] == data[7];
+                            let sign_changed  : logic    = reg_a[7] != result[7];
+                            reg_p.carry    = sum[8];
+                            reg_p.overflow = same_sign && sign_changed;
+                            reg_a          = result;
+                            reg_p.zero     = result == 0;
+                            reg_p.negative = result[7];
+                            reg_pc         = reg_pc + inst_len;
+                            state          = cpu_state_t::FETCH;
+                        }
+                        inst_t::BIT: {
+                            $display("[EXECUTE] PC=%04h OPCODE=BIT", reg_pc);
+                            let result        : logic<8> = reg_a & cpubus.rdata;
+                            reg_p.zero     = (result == 0);
+                            reg_p.overflow = cpubus.rdata[6];
+                            reg_p.negative = cpubus.rdata[7];
+                            reg_pc         = reg_pc + inst_len;
+                            state          = cpu_state_t::FETCH;
+                        }
+                        inst_t::STA: {
+                            $display("[EXECUTE] PC=%04h OPCODE=STA", reg_pc);
+                            cpubus.addr  = if addr_mode == addr_mode_t::ZP ?
+                                {8'h00, cpubus.rdata}
+                            :
+                                {cpubus.rdata, op1}
+                            ;
                             cpubus.wdata = reg_a;
                             cpubus.wen   = 1'b1;
-                            reg_pc       = reg_pc + 3;
+                            reg_pc       = reg_pc + inst_len;
                             state        = cpu_state_t::FETCH;
                         }
+                        inst_t::STX: {
+                            $display("[EXECUTE] PC=%04h OPCODE=STX_ABS", reg_pc);
+                            cpubus.addr  = {cpubus.rdata, op1};
+                            cpubus.wdata = reg_x;
+                            cpubus.wen   = 1'b1;
+                            reg_pc       = reg_pc + inst_len;
+                            state        = cpu_state_t::FETCH;
+                        }
+                        inst_t::STY: {
+                            $display("[EXECUTE] PC=%04h OPCODE=STY", reg_pc);
+                            cpubus.addr  = if addr_mode == addr_mode_t::ZP ?
+                                {8'h00, cpubus.rdata}
+                            : if addr_mode == addr_mode_t::ZPX ?
+                                {8'h00, cpubus.rdata + reg_x}
+                            :
+                                {cpubus.rdata, op1}
+                            ;
+                            cpubus.wdata = reg_y;
+                            cpubus.wen   = 1'b1;
+                            reg_pc       = reg_pc + inst_len;
+                            state        = cpu_state_t::FETCH;
+                        }
+                        default: {
+                            state = cpu_state_t::FETCH;
+                        }
                     }
+                }
+                cpu_state_t::MODIFY_WRITE_BACK: {
+                    cpubus.wdata = op2;
+                    cpubus.wen   = 1'b1;
+                    reg_pc       = reg_pc + inst_len;
+                    state        = cpu_state_t::FETCH;
+                }
+                default: {
+                    state = cpu_state_t::RESET0;
                 }
             }
         }
