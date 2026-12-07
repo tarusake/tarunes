@@ -1,0 +1,51 @@
+module controller (
+    clk             : input   clock                   ,
+    rst             : input   reset                   ,
+    controller1_btns: input   logic                <8>,
+    cpubus          : modport bus_if::<8, 1>::slave   ,
+) {
+    var strobe    : logic   ;
+    var shift1    : logic<8>;
+    var count1    : logic<4>;
+    var sel       : logic   ;
+    var sel_d     : logic   ;
+    var wen_d     : logic   ;
+    var read_pulse: logic   ;
+
+    assign sel = cpubus.addr == 0;
+    // CPUがread dataを取り込んで$4016を離れた後に、次のbitへ進める
+    assign read_pulse = !sel && sel_d && !wen_d;
+
+    always_comb {
+        // バス側が$4016のread結果を選ぶため、ここでは現在のbitを常に提示する
+        cpubus.rdata = {7'b0000000, if count1 <: 8 ? shift1[0] : 1'b1};
+    }
+
+    always_ff {
+        if_reset {
+            strobe = 1'b0;
+            shift1 = 8'h00;
+            count1 = 4'd0;
+            sel_d  = 1'b0;
+            wen_d  = 1'b0;
+        } else {
+            sel_d = sel;
+            wen_d = cpubus.wen;
+
+            if (sel && cpubus.wen) {
+                if (strobe && !cpubus.wdata[0]) {
+                    // ストローブの立ち下がりで8ボタンを固定する
+                    shift1 = controller1_btns;
+                    count1 = 4'd0;
+                }
+                strobe = cpubus.wdata[0];
+            }
+
+            if (read_pulse && !strobe && count1 <: 8) {
+                // CPUが1回読むごとに次のボタンをbit 0へ送る
+                shift1 = {1'b1, shift1[7:1]};
+                count1 = count1 + 1;
+            }
+        }
+    }
+}

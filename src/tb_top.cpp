@@ -78,10 +78,28 @@ int main(int argc, char** argv) {
     constexpr int SIM_CYCLES   = 341 * 262 * 10;
     int prev_scanline           = 0;
     int frame_count             = 0;
+    uint8_t controller1_btns    = 0;
+    SDL_Event event;
 
     for (int sim_cycle = 0; sim_cycle < SIM_CYCLES; sim_cycle++) {
         if (sim_cycle == RESET_CYCLES)
             dut->rst = 1;
+
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
+                bool pressed = event.type == SDL_KEYDOWN;
+                if (event.key.keysym.sym == SDLK_RETURN) {
+                    uint8_t mask = 1 << 3;
+                    if (pressed) {
+                        controller1_btns |= mask;
+                    } else {
+                        controller1_btns &= ~mask;
+                    }
+                }
+            }
+        }
+
+        dut->controller1_btns = controller1_btns;
 
         dut->clk = 0;
         dut->eval();
