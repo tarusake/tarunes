@@ -9,15 +9,36 @@ module ppu (
     pixel_r    : output  logic                  <8>,
     pixel_g    : output  logic                  <8>,
     pixel_b    : output  logic                  <8>,
+    nmi_n      : output  logic                     ,
 ) {
+    const PPUCTRL_ADDR   : logic<3> = 3'd0;
+    const PPUSTATUS_ADDR : logic<3> = 3'd2;
     const PPUADDR_ADDR   : logic<3> = 3'd6;
     const PPUDATA_ADDR   : logic<3> = 3'd7;
+    const VBLANK_SCANLINE: logic<9> = 241;
     const VISIBLE_CYCLES : logic<9> = 256;
     const VISIBLE_LINES  : logic<9> = 240;
     const LAST_CYCLE     : logic<9> = 340;
     const PRE_RENDER_LINE: logic<9> = 261;
     const LAST_TILE_X    : logic<6> = 31;
     const PREFETCH_CYCLE : logic<9> = 248;
+
+    struct ppu_ctrl_t {
+        nmi_enable            : logic   ,
+        master_slave          : logic   ,
+        sprite_size           : logic   ,
+        bg_pattern_table      : logic   ,
+        sprite_pattern_table  : logic   ,
+        vram_address_increment: logic   ,
+        nametable_select      : logic<2>,
+    }
+
+    struct ppu_status_t {
+        vblank         : logic   ,
+        sprite0_hit    : logic   ,
+        sprite_overflow: logic   ,
+        open_bus       : logic<5>,
+    }
 
     const NES_PALETTE: logic<24> [64] = '{
         24'h666666, 24'h002A88, 24'h1412A7, 24'h3B00A4, 24'h5C007E, 24'h6E0040, 24'h6C0600, 24'h561D00, 24'h333500,
@@ -32,6 +53,8 @@ module ppu (
 
     var palette_color  : logic<24>     ;
     var palette_ram    : logic<8>  [32];
+    var reg_ctrl       : ppu_ctrl_t    ;
+    var reg_status     : ppu_status_t  ;
     var reg_w          : logic         ;
     var reg_v          : logic<16>     ;
     var ppu_addr_render: logic<14>     ;
@@ -79,42 +102,56 @@ module ppu (
         }
     }
 
-    always_ff {
-        if_reset {
-            cpubus.rdata = 0;
-        } else {
-            case (cpubus.addr) {
-                2: {
-                    cpubus.rdata = if scanline >= 241 && scanline <= 260 ? 8'h80 : 8'h00;
-                }
-                default: {
-                    cpubus.rdata = 0;
-                }
-            }
-        }
+    always_comb {
+        // VBlank中かつNMI enableのときだけactive Lowにする
+        nmi_n = !(reg_status.vblank && reg_ctrl.nmi_enable);
     }
 
     always_ff {
         if_reset {
+            cpubus.rdata = 0;
+            reg_ctrl     = 0;
+            reg_status   = 0;
             reg_w       = 0;
             reg_v       = 0;
             palette_ram = '{default: 8'h00};
-        } else if cpubus.wen {
-            case (cpubus.addr) {
-                PPUADDR_ADDR: {
-                    reg_w = ~reg_w;
-                    if !reg_w {
-                        reg_v[15:8] = cpubus.wdata;
-                    } else {
-                        reg_v[7:0] = cpubus.wdata;
+        } else {
+            cpubus.rdata = 0;
+
+            if (scanline == VBLANK_SCANLINE && cycle == 0) {
+                reg_status.vblank = 1'b1;
+            }
+            if (scanline == PRE_RENDER_LINE && cycle == 0) {
+                reg_status.vblank      = 1'b0;
+                reg_status.sprite0_hit = 1'b0;
+            }
+
+            if cpubus.wen {
+                case (cpubus.addr) {
+                    PPUCTRL_ADDR: {
+                        reg_ctrl = cpubus.wdata;
+                    }
+                    PPUADDR_ADDR: {
+                        reg_w = ~reg_w;
+                        if !reg_w {
+                            reg_v[15:8] = cpubus.wdata;
+                        } else {
+                            reg_v[7:0] = cpubus.wdata;
+                        }
+                    }
+                    PPUDATA_ADDR: {
+                        if is_palette_addr(reg_v) {
+                            palette_ram[reg_v[4:0]] = cpubus.wdata;
+                        }
+                        reg_v = reg_v + 1;
                     }
                 }
-                PPUDATA_ADDR: {
-                    if is_palette_addr(reg_v) {
-                        palette_ram[reg_v[4:0]] = cpubus.wdata;
-                    }
-                    reg_v = reg_v + 1;
-                }
+            }
+
+            if (!cpubus.wen && cpubus.addr == PPUSTATUS_ADDR) {
+                cpubus.rdata      = reg_status;
+                reg_status.vblank = 1'b0;
+                reg_w             = 1'b0;
             }
         }
     }

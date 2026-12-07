@@ -27,9 +27,11 @@ module top #(
     inst ppubus     : bus_if::<8, 14>;
     inst vrambus    : bus_if::<8, 11>;
     inst crombus    : bus_if::<8, 13>;
+    var nmi_n: logic;
     inst cpu_inst: cpu (
         clk   : clk   ,
         rst   : rst   ,
+        nmi_n : nmi_n ,
         cpubus: cpubus,
     );
     inst wram: memory::<8, 11> (
@@ -75,6 +77,7 @@ module top #(
         pixel_r    : pixel_r    ,
         pixel_g    : pixel_g    ,
         pixel_b    : pixel_b    ,
+        nmi_n      : nmi_n      ,
     );
     inst ppu_bus: bus_ppu (
         clk    : clk    ,

@@ -1,6 +1,7 @@
 module cpu (
     clk   : input   clock                  ,
     rst   : input   reset                  ,
+    nmi_n : input   logic                  ,
     cpubus: modport bus_if::<8, 16>::master,
 ) {
     // CPU Registers
@@ -27,7 +28,11 @@ module cpu (
     var ptr_addr        : logic<8> ;
     var eff_addr        : logic<16>;
     var return_addr     : logic<16>;
+    var interrupt_vector: logic<16>;
+    var interrupt_status: logic<8> ;
     var inst_len        : logic<16>;
+    var nmi_d           : logic    ;
+    var nmi_pending     : logic    ;
 
     enum inst_t {
         INVALID,
@@ -112,7 +117,9 @@ module cpu (
         mode     : addr_mode_t    ,
         len      : logic      <16>,
     }
-    const DECODE_TABLE: inst_info_t [64] = '{
+    const DECODE_TABLE: inst_info_t [70] = '{
+        inst_info_t'{opcode: 8'h00, inst_kind: inst_t::BRK, mode: addr_mode_t::IMPLIED, len: 2,},
+        inst_info_t'{opcode: 8'h40, inst_kind: inst_t::RTI, mode: addr_mode_t::IMPLIED, len: 1,},
         inst_info_t'{opcode: 8'h48, inst_kind: inst_t::PHA, mode: addr_mode_t::IMPLIED, len: 1,},
         inst_info_t'{opcode: 8'h68, inst_kind: inst_t::PLA, mode: addr_mode_t::IMPLIED, len: 1,},
         inst_info_t'{opcode: 8'h28, inst_kind: inst_t::PLP, mode: addr_mode_t::IMPLIED, len: 1,},
@@ -130,6 +137,8 @@ module cpu (
         inst_info_t'{opcode: 8'hF6, inst_kind: inst_t::INC, mode: addr_mode_t::ZPX, len: 2,},
         inst_info_t'{opcode: 8'hEE, inst_kind: inst_t::INC, mode: addr_mode_t::ABS, len: 3,},
         inst_info_t'{opcode: 8'hFE, inst_kind: inst_t::INC, mode: addr_mode_t::ABSX, len: 3,},
+        inst_info_t'{opcode: 8'h4A, inst_kind: inst_t::LSR, mode: addr_mode_t::IMPLIED, len: 1,},
+        inst_info_t'{opcode: 8'h26, inst_kind: inst_t::ROL, mode: addr_mode_t::ZP, len: 2,},
         inst_info_t'{opcode: 8'hCA, inst_kind: inst_t::DEX, mode: addr_mode_t::IMPLIED, len: 1,},
         inst_info_t'{opcode: 8'h88, inst_kind: inst_t::DEY, mode: addr_mode_t::IMPLIED, len: 1,},
         inst_info_t'{opcode: 8'hA9, inst_kind: inst_t::LDA, mode: addr_mode_t::IMM, len: 2,},
@@ -158,10 +167,12 @@ module cpu (
         inst_info_t'{opcode: 8'h2D, inst_kind: inst_t::AND, mode: addr_mode_t::ABS, len: 3,},
         inst_info_t'{opcode: 8'h3D, inst_kind: inst_t::AND, mode: addr_mode_t::ABSX, len: 3,},
         inst_info_t'{opcode: 8'h39, inst_kind: inst_t::AND, mode: addr_mode_t::ABSY, len: 3,},
+        inst_info_t'{opcode: 8'h45, inst_kind: inst_t::EOR, mode: addr_mode_t::ZP, len: 2,},
         inst_info_t'{opcode: 8'h24, inst_kind: inst_t::BIT, mode: addr_mode_t::ZP, len: 2,},
         inst_info_t'{opcode: 8'h2C, inst_kind: inst_t::BIT, mode: addr_mode_t::ABS, len: 3,},
         inst_info_t'{opcode: 8'h85, inst_kind: inst_t::STA, mode: addr_mode_t::ZP, len: 2,},
         inst_info_t'{opcode: 8'h8D, inst_kind: inst_t::STA, mode: addr_mode_t::ABS, len: 3,},
+        inst_info_t'{opcode: 8'h86, inst_kind: inst_t::STX, mode: addr_mode_t::ZP, len: 2,},
         inst_info_t'{opcode: 8'h8E, inst_kind: inst_t::STX, mode: addr_mode_t::ABS, len: 3,},
         inst_info_t'{opcode: 8'h84, inst_kind: inst_t::STY, mode: addr_mode_t::ZP, len: 2,},
         inst_info_t'{opcode: 8'h94, inst_kind: inst_t::STY, mode: addr_mode_t::ZPX, len: 2,},
@@ -190,7 +201,19 @@ module cpu (
         OP3,
         EXEC,
         MODIFY_WRITE_BACK,
+        BRK_PUSH_LO,
+        BRK_PUSH_P,
+        NMI_PUSH_HI,
+        NMI_PUSH_LO,
+        NMI_PUSH_P,
+        VECTOR_LO,
+        VECTOR_LO_WAIT,
+        VECTOR_HI,
+        VECTOR_HI_READ,
         JSR_PUSH_LO,
+        RTI_PULL_P,
+        RTI_WAIT_LO,
+        RTI_PULL_HI,
         RTS_PULL_LO,
         RTS_WAIT_HI,
     }
@@ -238,7 +261,13 @@ module cpu (
                 case (inst_info.mode) {
                     addr_mode_t::IMPLIED: {
                         case (inst_info.inst_kind) {
-                            inst_t::PLP, inst_t::PLA, inst_t::RTS: {
+                            inst_t::BRK: {
+                                let brk_return_addr: logic<16> = reg_pc + inst_info.len;
+                                cpubus.addr  = {8'h01, reg_sp};
+                                cpubus.wdata = brk_return_addr[15:8];
+                                cpubus.wen   = 1'b1;
+                            }
+                            inst_t::PLP, inst_t::PLA, inst_t::RTI, inst_t::RTS: {
                                 cpubus.addr = {8'h01, reg_sp + 8'd1};
                             }
                             inst_t::PHA: {
@@ -323,7 +352,7 @@ module cpu (
                         cpubus.wdata = return_pc[15:8];
                         cpubus.wen   = 1'b1;
                     }
-                    inst_t::INC: {
+                    inst_t::INC, inst_t::LSR, inst_t::ROL: {
                         cpubus.addr  = eff_addr;
                         cpubus.wdata = cpubus.rdata;
                         cpubus.wen   = 1'b1;
@@ -390,10 +419,37 @@ module cpu (
                 cpubus.wdata = op2;
                 cpubus.wen   = 1'b1;
             }
+            cpu_state_t::NMI_PUSH_HI: {
+                cpubus.addr  = {8'h01, reg_sp};
+                cpubus.wdata = return_addr[15:8];
+                cpubus.wen   = 1'b1;
+            }
+            cpu_state_t::BRK_PUSH_LO, cpu_state_t::NMI_PUSH_LO: {
+                cpubus.addr  = {8'h01, reg_sp};
+                cpubus.wdata = return_addr[7:0];
+                cpubus.wen   = 1'b1;
+            }
+            cpu_state_t::BRK_PUSH_P, cpu_state_t::NMI_PUSH_P: {
+                cpubus.addr  = {8'h01, reg_sp};
+                cpubus.wdata = interrupt_status;
+                cpubus.wen   = 1'b1;
+            }
+            cpu_state_t::VECTOR_LO: {
+                cpubus.addr = interrupt_vector;
+            }
+            cpu_state_t::VECTOR_HI: {
+                cpubus.addr = interrupt_vector + 16'd1;
+            }
             cpu_state_t::JSR_PUSH_LO: {
                 cpubus.addr  = {8'h01, reg_sp};
                 cpubus.wdata = return_addr[7:0];
                 cpubus.wen   = 1'b1;
+            }
+            cpu_state_t::RTI_PULL_P: {
+                cpubus.addr = {8'h01, reg_sp + 8'd2};
+            }
+            cpu_state_t::RTI_WAIT_LO: {
+                cpubus.addr = {8'h01, reg_sp + 8'd2};
             }
             cpu_state_t::RTS_PULL_LO: {
                 cpubus.addr = {8'h01, reg_sp + 8'd2};
@@ -418,10 +474,18 @@ module cpu (
             ptr_addr         = 0;
             eff_addr         = 0;
             return_addr      = 0;
+            interrupt_vector = 0;
+            interrupt_status = 0;
             inst_len         = 0;
+            nmi_d            = 1;
+            nmi_pending      = 0;
             decoded_inst     = inst_t::INVALID;
             addr_mode        = addr_mode_t::IMPLIED;
         } else {
+            // active-lowのNMI入力の立ち下がりを、命令境界まで保持する
+            nmi_pending = nmi_pending || (!nmi_n && nmi_d);
+            nmi_d       = nmi_n;
+
             case state {
                 // 0xFFFCをセット
                 cpu_state_t::RESET0: {
@@ -439,7 +503,15 @@ module cpu (
                 }
                 // PCを読み込む。opcodeは次のDECODEで受け取る。
                 cpu_state_t::FETCH: {
-                    state = cpu_state_t::DECODE;
+                    if (nmi_pending) {
+                        nmi_pending      = 0;
+                        return_addr      = reg_pc;
+                        interrupt_vector = 16'hFFFA;
+                        interrupt_status = reg_p & 8'hEF | 8'h20;
+                        state            = cpu_state_t::NMI_PUSH_HI;
+                    } else {
+                        state = cpu_state_t::DECODE;
+                    }
                 }
                 cpu_state_t::DECODE: {
                     let inst_info   : inst_info_t = decode_opcode(cpubus.rdata);
@@ -451,8 +523,21 @@ module cpu (
                         case (inst_info.mode) {
                             addr_mode_t::IMPLIED: {
                                 case (inst_info.inst_kind) {
+                                    inst_t::BRK: {
+                                        let brk_return_addr: logic<16> = reg_pc + inst_info.len;
+                                        return_addr      = brk_return_addr;
+                                        interrupt_vector = 16'hFFFE;
+                                        interrupt_status = reg_p | 8'h30;
+                                        reg_sp           = reg_sp - 1;
+                                        state            = cpu_state_t::BRK_PUSH_LO;
+                                    }
+
                                     inst_t::PLP, inst_t::PLA: {
                                         state = cpu_state_t::EXEC;
+                                    }
+
+                                    inst_t::RTI: {
+                                        state = cpu_state_t::RTI_PULL_P;
                                     }
 
                                     inst_t::PHA: {
@@ -506,6 +591,16 @@ module cpu (
                                         reg_a          = reg_x;
                                         reg_p.zero     = (reg_x == 0);
                                         reg_p.negative = reg_x[7];
+                                        state          = cpu_state_t::FETCH;
+                                        reg_pc         = reg_pc + inst_info.len;
+                                    }
+
+                                    inst_t::LSR: {
+                                        let result   : logic<8> = reg_a >> 1;
+                                        reg_p.carry    = reg_a[0];
+                                        reg_p.zero     = (result == 0);
+                                        reg_p.negative = 1'b0;
+                                        reg_a          = result;
                                         state          = cpu_state_t::FETCH;
                                         reg_pc         = reg_pc + inst_info.len;
                                     }
@@ -846,8 +941,32 @@ module cpu (
                             reg_p.negative = result[7];
                             state          = cpu_state_t::MODIFY_WRITE_BACK;
                         }
+                        inst_t::LSR: {
+                            let result   : logic<8> = exec_data >> 1;
+                            op2            = result;
+                            reg_p.carry    = exec_data[0];
+                            reg_p.zero     = (result == 0);
+                            reg_p.negative = 1'b0;
+                            state          = cpu_state_t::MODIFY_WRITE_BACK;
+                        }
+                        inst_t::ROL: {
+                            let result   : logic<8> = {exec_data[6:0], reg_p.carry};
+                            op2            = result;
+                            reg_p.carry    = exec_data[7];
+                            reg_p.zero     = (result == 0);
+                            reg_p.negative = result[7];
+                            state          = cpu_state_t::MODIFY_WRITE_BACK;
+                        }
                         inst_t::AND: {
                             let result        : logic<8> = reg_a & exec_data;
+                            reg_a          = result;
+                            reg_p.zero     = (result == 0);
+                            reg_p.negative = result[7];
+                            reg_pc         = reg_pc + inst_len;
+                            state          = cpu_state_t::FETCH;
+                        }
+                        inst_t::EOR: {
+                            let result   : logic<8> = reg_a ^ exec_data;
                             reg_a          = result;
                             reg_p.zero     = (result == 0);
                             reg_p.negative = result[7];
@@ -883,9 +1002,55 @@ module cpu (
                     reg_pc = reg_pc + inst_len;
                     state  = cpu_state_t::FETCH;
                 }
+                cpu_state_t::NMI_PUSH_HI: {
+                    reg_sp = reg_sp - 1;
+                    state  = cpu_state_t::NMI_PUSH_LO;
+                }
+                cpu_state_t::BRK_PUSH_LO: {
+                    reg_sp = reg_sp - 1;
+                    state  = cpu_state_t::BRK_PUSH_P;
+                }
+                cpu_state_t::NMI_PUSH_LO: {
+                    reg_sp = reg_sp - 1;
+                    state  = cpu_state_t::NMI_PUSH_P;
+                }
+                cpu_state_t::BRK_PUSH_P, cpu_state_t::NMI_PUSH_P: {
+                    reg_sp                  = reg_sp - 1;
+                    reg_p.interrupt_disable = 1'b1;
+                    state                   = cpu_state_t::VECTOR_LO;
+                }
+                cpu_state_t::VECTOR_LO: {
+                    state = cpu_state_t::VECTOR_LO_WAIT;
+                }
+                cpu_state_t::VECTOR_LO_WAIT: {
+                    op1   = cpubus.rdata;
+                    state = cpu_state_t::VECTOR_HI;
+                }
+                cpu_state_t::VECTOR_HI: {
+                    state = cpu_state_t::VECTOR_HI_READ;
+                }
+                cpu_state_t::VECTOR_HI_READ: {
+                    reg_pc = {cpubus.rdata, op1};
+                    state  = cpu_state_t::FETCH;
+                }
                 cpu_state_t::JSR_PUSH_LO: {
                     reg_sp = reg_sp - 1;
                     reg_pc = eff_addr;
+                    state  = cpu_state_t::FETCH;
+                }
+                cpu_state_t::RTI_PULL_P: {
+                    reg_p  = cpubus.rdata | 8'h20;
+                    reg_sp = reg_sp + 1;
+                    state  = cpu_state_t::RTI_WAIT_LO;
+                }
+                cpu_state_t::RTI_WAIT_LO: {
+                    op1    = cpubus.rdata;
+                    reg_sp = reg_sp + 1;
+                    state  = cpu_state_t::RTI_PULL_HI;
+                }
+                cpu_state_t::RTI_PULL_HI: {
+                    reg_sp = reg_sp + 1;
+                    reg_pc = {cpubus.rdata, op1};
                     state  = cpu_state_t::FETCH;
                 }
                 cpu_state_t::RTS_PULL_LO: {
