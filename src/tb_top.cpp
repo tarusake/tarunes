@@ -73,9 +73,31 @@ int main(int argc, char** argv) {
     int frame_count = 0;
     int prev_scanline = 0;
     bool running = true;
+    uint8_t controller1_btns = 0;
+    SDL_Event event;
 
     // メインループ
     while (running && frame_count < MAX_FRAMES) {
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_QUIT) {
+                running = false;
+            }
+
+            if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
+                bool pressed = event.type == SDL_KEYDOWN;
+
+                if (event.key.keysym.sym == SDLK_RETURN) {
+                    uint8_t mask = 1 << 3;
+                    if (pressed) {
+                        controller1_btns |= mask;
+                    } else {
+                        controller1_btns &= ~mask;
+                    }
+                }
+            }
+        }
+
+        dut->controller1_btns = controller1_btns;
 
         // 1サイクルシミュレーション
         for (int half = 0; half < 2; half++) {
