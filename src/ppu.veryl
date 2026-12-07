@@ -8,13 +8,37 @@ module ppu (
     pixel_r : output  logic                  <8>,
     pixel_g : output  logic                  <8>,
     pixel_b : output  logic                  <8>,
+    nmi_n   : output  logic                     ,
 ) {
+    const VBLANK_SCANLINE    : logic<9> = 241;
+    const PRE_RENDER_SCANLINE: logic<9> = 261;
+    const PPUSTATUS_ADDR     : logic<3> = 2;
+
+    struct ppu_ctrl_t {
+        nmi_enable            : logic   ,
+        master_slave          : logic   ,
+        sprite_size           : logic   ,
+        bg_pattern_table      : logic   ,
+        sprite_pattern_table  : logic   ,
+        vram_address_increment: logic   ,
+        nametable_select      : logic<2>,
+    }
+
+    struct ppu_status_t {
+        vblank         : logic   ,
+        sprite0_hit    : logic   ,
+        sprite_overflow: logic   ,
+        open_bus       : logic<5>,
+    }
+
     var pixel_index  : logic<6> ;
     var palette_color: logic<24>;
 
     // VRAM Address Latch
-    var reg_w: logic    ;
-    var reg_v: logic<16>;
+    var reg_ctrl  : ppu_ctrl_t      ;
+    var reg_status: ppu_status_t    ;
+    var reg_w     : logic           ;
+    var reg_v     : logic       <16>;
 
     var palette_ram: logic<8> [32];
 
@@ -29,15 +53,30 @@ module ppu (
             ppu_addr_cpu = 0;
             ppubus.wen   = 0;
             ppubus.wdata = 0;
+            reg_ctrl     = 0;
+            reg_status   = 0;
             reg_w        = 0;
             reg_v        = 0;
+            cpubus.rdata = 0;
             palette_ram  = '{default: 0};
         } else {
             // default
-            ppubus.wen = 0;
+            ppubus.wen   = 0;
+            cpubus.rdata = 0;
+
+            if (scanline == VBLANK_SCANLINE && cycle == 0) {
+                reg_status.vblank = 1'b1;
+            }
+            if (scanline == PRE_RENDER_SCANLINE && cycle == 0) {
+                reg_status.vblank      = 1'b0;
+                reg_status.sprite0_hit = 1'b0;
+            }
 
             if (cpubus.wen) {
                 case (cpubus.addr) {
+                    0: {
+                        reg_ctrl = cpubus.wdata;
+                    }
 
                     6: {
                         reg_w = ~reg_w;
@@ -62,22 +101,18 @@ module ppu (
                     }
                 }
             }
+
+            if (!cpubus.wen && cpubus.addr == PPUSTATUS_ADDR) {
+                cpubus.rdata      = reg_status;
+                reg_status.vblank = 1'b0;
+                reg_w             = 1'b0;
+            }
         }
     }
 
-    always_ff {
-        if_reset {
-            cpubus.rdata = 0;
-        } else {
-            case (cpubus.addr) {
-                2: {
-                    cpubus.rdata = if scanline >= 241 && scanline <= 260 ? 8'h80 : 8'h00;
-                }
-                default: {
-                    cpubus.rdata = 0;
-                }
-            }
-        }
+    always_comb {
+        // VBlank中かつNMI enableのときだけactive Lowにする
+        nmi_n = !(reg_status.vblank && reg_ctrl.nmi_enable);
     }
 
     always_ff {

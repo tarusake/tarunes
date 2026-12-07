@@ -19,9 +19,12 @@ module top #(
     inst vrambus: bus_if::<8, 11>;
     inst crombus: bus_if::<8, 13>;
 
+    var nmi_n: logic;
+
     inst cpu_inst: cpu (
         clk   : clk   ,
         rst   : rst   ,
+        nmi_n : nmi_n ,
         cpubus: cpubus,
     );
 
@@ -58,6 +61,7 @@ module top #(
         pixel_r : pixel_r   ,
         pixel_g : pixel_g   ,
         pixel_b : pixel_b   ,
+        nmi_n   : nmi_n     ,
     );
 
     inst ubus_ppu: bus_ppu (
