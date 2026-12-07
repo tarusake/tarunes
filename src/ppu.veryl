@@ -1,14 +1,15 @@
 module ppu (
-    clk     : input   clock                     ,
-    rst     : input   reset                     ,
-    cpubus  : modport bus_if::<8, 3>::slave     ,
-    ppubus  : modport bus_if::<8, 14>::master   ,
-    scanline: output  logic                  <9>,
-    cycle   : output  logic                  <9>,
-    pixel_r : output  logic                  <8>,
-    pixel_g : output  logic                  <8>,
-    pixel_b : output  logic                  <8>,
-    nmi_n   : output  logic                     ,
+    clk        : input   clock                     ,
+    rst        : input   reset                     ,
+    cpubus     : modport bus_if::<8, 3>::slave     ,
+    ppubus     : modport bus_if::<8, 14>::master   ,
+    scanline   : output  logic                  <9>,
+    cycle      : output  logic                  <9>,
+    pixel_r    : output  logic                  <8>,
+    pixel_g    : output  logic                  <8>,
+    pixel_b    : output  logic                  <8>,
+    pixel_index: output  logic                  <6>,
+    nmi_n      : output  logic                     ,
 ) {
     const VBLANK_SCANLINE    : logic<9> = 241;
     const PRE_RENDER_SCANLINE: logic<9> = 261;
@@ -31,7 +32,6 @@ module ppu (
         open_bus       : logic<5>,
     }
 
-    var pixel_index  : logic<6> ;
     var palette_color: logic<24>;
 
     // VRAM Address Latch

@@ -1,4 +1,5 @@
 VERILATOR      := verilator
+GOWIN_SH       ?= gw_sh
 ROM            ?= helloworld
 NES_ROM        := $(ROM).nes
 PRG_HEX        := $(ROM)_prg.hex
@@ -41,7 +42,10 @@ build: veryl-build rom
 run: build
 	./obj_dir/V$(TOP)
 
+tangnano20k: veryl-build rom
+	ROM=$(ROM) $(GOWIN_SH) tarunes_TangNano20k/gowin_build.tcl
+
 clean:
 	rm -rf obj_dir target *.vcd
 
-.PHONY: all build run clean veryl-fmt veryl-build rom
+.PHONY: all build run tangnano20k clean veryl-fmt veryl-build rom

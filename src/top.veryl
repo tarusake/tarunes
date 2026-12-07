@@ -9,6 +9,15 @@ module top #(
     pixel_r         : output logic<8>,
     pixel_g         : output logic<8>,
     pixel_b         : output logic<8>,
+    pixel_index     : output logic<6>,
+    hdmi_r          : output logic<8>,
+    hdmi_g          : output logic<8>,
+    hdmi_b          : output logic<8>,
+    hdmi_hsync      : output logic   ,
+    hdmi_vsync      : output logic   ,
+    hdmi_de         : output logic   ,
+    hdmi_video_x    : output logic<10>,
+    hdmi_video_y    : output logic<10>,
     controller1_btns: input  logic<8>,
 ) {
     inst cpubus    : bus_if::<8, 16>;
@@ -62,16 +71,33 @@ module top #(
     );
 
     inst ppu_inst: ppu (
-        clk     : clk       ,
-        rst     : rst       ,
-        cpubus  : cpu_ppubus,
-        ppubus  : ppubus    ,
-        scanline: scanline  ,
-        cycle   : cycle     ,
-        pixel_r : pixel_r   ,
-        pixel_g : pixel_g   ,
-        pixel_b : pixel_b   ,
-        nmi_n   : nmi_n     ,
+        clk        : clk        ,
+        rst        : rst        ,
+        cpubus     : cpu_ppubus ,
+        ppubus     : ppubus     ,
+        scanline   : scanline   ,
+        cycle      : cycle      ,
+        pixel_r    : pixel_r    ,
+        pixel_g    : pixel_g    ,
+        pixel_b    : pixel_b    ,
+        pixel_index: pixel_index,
+        nmi_n      : nmi_n      ,
+    );
+
+    inst hdmi_scaler: hdmi_480p_scaler (
+        clk             : clk        ,
+        rst             : rst        ,
+        core_cycle      : cycle      ,
+        core_scanline   : scanline   ,
+        core_pixel_index: pixel_index,
+        hdmi_r          : hdmi_r     ,
+        hdmi_g          : hdmi_g     ,
+        hdmi_b          : hdmi_b     ,
+        hdmi_hsync      : hdmi_hsync ,
+        hdmi_vsync      : hdmi_vsync ,
+        hdmi_de         : hdmi_de    ,
+        video_x         : hdmi_video_x,
+        video_y         : hdmi_video_y,
     );
 
     inst ubus_ppu: bus_ppu (

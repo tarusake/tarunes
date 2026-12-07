@@ -14,12 +14,12 @@ module bus_ppu (
     assign sel_vram = ppubus.addr >= 16'h2000 && ppubus.addr <: 16'h3F00;
 
     // address assign
-    assign crombus.addr = if sel_crom ? ppubus.addr : 'x;
-    assign vrambus.addr = if sel_vram ? ppubus.addr : 'x;
+    assign crombus.addr = if sel_crom ? ppubus.addr : 0;
+    assign vrambus.addr = if sel_vram ? ppubus.addr : 0;
 
     // Write bus assign
-    assign vrambus.wdata = if sel_vram ? ppubus.wdata : 'x;
-    assign vrambus.wen   = if sel_vram ? ppubus.wen : 'x;
+    assign vrambus.wdata = if sel_vram ? ppubus.wdata : 0;
+    assign vrambus.wen   = if sel_vram ? ppubus.wen : 0;
 
     // rom
     assign crombus.wdata = 0;
