@@ -56,6 +56,9 @@ module cpu (
                     opcode_t::LDX_IMM: {
                         cpubus.addr = reg_pc + 1;
                     }
+                    opcode_t::LDA_IMM: {
+                        cpubus.addr = reg_pc + 1;
+                    }
                 }
             }
         }
@@ -105,12 +108,24 @@ module cpu (
                             opcode = cpubus.rdata;
                             state  = cpu_state_t::OP1;
                         }
+                        opcode_t::LDA_IMM: {
+                            $display("[DECODE] PC=%04h OPCODE=LDA_IMM", reg_pc);
+                            opcode = cpubus.rdata;
+                            state  = cpu_state_t::OP1;
+                        }
                     }
                 }
                 cpu_state_t::OP1: {
                     case (opcode) {
                         opcode_t::LDX_IMM: {
                             reg_x    = cpubus.rdata;
+                            reg_p[1] = (cpubus.rdata == 0);
+                            reg_p[7] = cpubus.rdata[7];
+                            reg_pc   = reg_pc + 2;
+                            state    = cpu_state_t::FETCH;
+                        }
+                        opcode_t::LDA_IMM: {
+                            reg_a    = cpubus.rdata;
                             reg_p[1] = (cpubus.rdata == 0);
                             reg_p[7] = cpubus.rdata[7];
                             reg_pc   = reg_pc + 2;
