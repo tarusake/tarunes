@@ -25,6 +25,7 @@ module cpu (
         JMP_ABS = 8'h4C,
     }
     var opcode: logic<8>;
+    var op1   : logic<8>;
 
     enum cpu_state_t {
         RESET0,
@@ -59,9 +60,24 @@ module cpu (
                     opcode_t::LDA_IMM: {
                         cpubus.addr = reg_pc + 1;
                     }
+                    opcode_t::STA_ABS: {
+                        cpubus.addr = reg_pc + 1;
+                    }
                     default: {
                         cpubus.addr = 0;
                     }
+                }
+            }
+            cpu_state_t::OP1: {
+                if opcode == opcode_t::STA_ABS {
+                    cpubus.addr = reg_pc + 2;
+                }
+            }
+            cpu_state_t::OP2: {
+                if opcode == opcode_t::STA_ABS {
+                    cpubus.addr  = {cpubus.rdata, op1};
+                    cpubus.wdata = reg_a;
+                    cpubus.wen   = 1'b1;
                 }
             }
             default: {
@@ -79,6 +95,7 @@ module cpu (
             reg_pc = 0;
             reg_p  = 'h24;
             opcode = 0;
+            op1    = 0;
         } else {
             case (state) {
                 cpu_state_t::RESET0: {
@@ -119,6 +136,11 @@ module cpu (
                             opcode = cpubus.rdata;
                             state  = cpu_state_t::OP1;
                         }
+                        opcode_t::STA_ABS: {
+                            $display("[DECODE] PC=%04h OPCODE=STA_ABS", reg_pc);
+                            opcode = cpubus.rdata;
+                            state  = cpu_state_t::OP1;
+                        }
                         default: {
                             $display("[DECODE] Unknown Opcode : PC=%04h OPCODE=%02h", reg_pc, cpubus.rdata);
                         }
@@ -139,6 +161,18 @@ module cpu (
                             reg_p[7] = cpubus.rdata[7];
                             reg_pc   = reg_pc + 2;
                             state    = cpu_state_t::FETCH;
+                        }
+                        opcode_t::STA_ABS: {
+                            op1   = cpubus.rdata;
+                            state = cpu_state_t::OP2;
+                        }
+                    }
+                }
+                cpu_state_t::OP2: {
+                    case (opcode) {
+                        opcode_t::STA_ABS: {
+                            reg_pc = reg_pc + 3;
+                            state  = cpu_state_t::FETCH;
                         }
                     }
                 }
