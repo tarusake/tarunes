@@ -1,0 +1,18 @@
+# Build output
+.build/
+/target
+/dependencies
+*.f
+
+# Verilator
+obj_dir/
+*.vcd
+
+# nes
+*.nes
+*.hex
+
+# Temporary files
+*.log
+*.bmp
+
