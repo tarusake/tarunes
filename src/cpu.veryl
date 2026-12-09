@@ -23,13 +23,9 @@ module cpu (
     var reg_pc: logic       <16>; // Program counter
     var reg_p : cpu_status_t    ; // Status Register
 
-    // メモリレイテンシ待ちフラグ
-    var mem_ready: logic;
-
     // opcode
     var op1        : logic<8> ;
     var op2        : logic<8> ;
-    var ptr_addr   : logic<8> ;
     var eff_addr   : logic<16>;
     var return_addr: logic<16>;
     var inst_len   : logic<16>;
@@ -283,7 +279,6 @@ module cpu (
         OP1,
         OP2,
         OP3,
-        OP4,
         JMP_IND_LO,
         JMP_IND_HI,
         EXEC,
@@ -326,7 +321,6 @@ module cpu (
             cpu_state_t::OP1               : return "OP1";
             cpu_state_t::OP2               : return "OP2";
             cpu_state_t::OP3               : return "OP3";
-            cpu_state_t::OP4               : return "OP4";
             cpu_state_t::JMP_IND_LO        : return "JMP_IL";
             cpu_state_t::JMP_IND_HI        : return "JMP_IH";
             cpu_state_t::EXEC              : return "EXEC";
@@ -393,10 +387,8 @@ module cpu (
             reg_sp       = 8'hFD;
             reg_p        = 8'h24; // bit[5]=1,bit[2]=1
             reg_pc       = 0;
-            mem_ready    = 0;
             op1          = 0;
             op2          = 0;
-            ptr_addr     = 0;
             eff_addr     = 0;
             return_addr  = 0;
             inst_len     = 0;
@@ -437,7 +429,6 @@ module cpu (
                     if (nmi_pending) {
                         $display    ("[INTERRUPT] PC=%04h NMI", reg_pc);
                         nmi_pending  = 0;
-                        mem_ready    = 0;
                         return_addr  = reg_pc;
                         cpubus.addr  = {8'h01, reg_sp};
                         cpubus.wdata = reg_pc[15:8];
@@ -447,12 +438,8 @@ module cpu (
                     } else {
                         cpubus.addr = reg_pc;
                         cpubus.wen  = 0;
-                        mem_ready   = 1;
                         // 1clk待つ
-                        if (mem_ready) {
-                            mem_ready = 0;
-                            state     = cpu_state_t::DECODE;
-                        }
+                        state     = cpu_state_t::DECODE;
                     }
                 }
                 cpu_state_t::DECODE: {
@@ -471,7 +458,6 @@ module cpu (
                                         $display       ("[DECODE] PC=%04h OPCODE=BRK", reg_pc);
                                         let brk_return_addr: logic<16> = reg_pc + inst_info.len;
                                         return_addr     = brk_return_addr;
-                                        mem_ready       = 0;
                                         cpubus.addr     = {8'h01, reg_sp};
                                         cpubus.wdata    = brk_return_addr[15:8];
                                         cpubus.wen      = 1'b1;
@@ -483,33 +469,21 @@ module cpu (
                                         $display   ("[DECODE] PC=%04h OPCODE=PLP", reg_pc);
                                         cpubus.addr = {8'h01, reg_sp + 8'd1};
                                         cpubus.wen  = 1'b0;
-                                        mem_ready   = 1'b1;
-                                        if (mem_ready) {
-                                            mem_ready = 0;
-                                            state     = cpu_state_t::EXEC;
-                                        }
+                                        state     = cpu_state_t::EXEC;
                                     }
 
                                     inst_t::PLA: {
                                         $display   ("[DECODE] PC=%04h OPCODE=PLA", reg_pc);
                                         cpubus.addr = {8'h01, reg_sp + 8'd1};
                                         cpubus.wen  = 1'b0;
-                                        mem_ready   = 1'b1;
-                                        if (mem_ready) {
-                                            mem_ready = 0;
-                                            state     = cpu_state_t::EXEC;
-                                        }
+                                        state     = cpu_state_t::EXEC;
                                     }
 
                                     inst_t::RTI: {
                                         $display   ("[DECODE] PC=%04h OPCODE=RTI", reg_pc);
                                         cpubus.addr = {8'h01, reg_sp + 8'd1};
                                         cpubus.wen  = 1'b0;
-                                        mem_ready   = 1'b1;
-                                        if (mem_ready) {
-                                            mem_ready = 0;
-                                            state     = cpu_state_t::RTI_PULL_P;
-                                        }
+                                        state     = cpu_state_t::RTI_PULL_P;
                                     }
 
                                     inst_t::PHA: {
@@ -730,11 +704,7 @@ module cpu (
                                         $display   ("[DECODE] PC=%04h OPCODE=RTS", reg_pc);
                                         cpubus.addr = {8'h01, reg_sp + 8'd1};
                                         cpubus.wen  = 1'b0;
-                                        mem_ready   = 1'b1;
-                                        if (mem_ready) {
-                                            mem_ready = 0;
-                                            state     = cpu_state_t::RTS_PULL_LO;
-                                        }
+                                        state     = cpu_state_t::RTS_PULL_LO;
                                     }
 
                                     default: {
@@ -745,55 +715,51 @@ module cpu (
                             addr_mode_t::IMM, addr_mode_t::ZP, addr_mode_t::ZPX, addr_mode_t::ZPY, addr_mode_t::INDX,
                             addr_mode_t::INDY, addr_mode_t::REL: {
                                 cpubus.addr = reg_pc + 1;
-                                mem_ready   = 1;
-                                if (mem_ready) {
-                                    mem_ready = 0;
-                                    // STA_ZPはoperandをそのまま書き込み先にできるが、
-                                    // BIT/ANDのZP系はoperandが指すメモリ値を読む必要がある。
-                                    if (inst_info.inst_kind == inst_t::BIT
-                                        || (inst_info.inst_kind == inst_t::LDA && inst_info.mode
-                                            != addr_mode_t::IMM)
-                                        || (inst_info.inst_kind == inst_t::LDX && inst_info.mode
-                                            != addr_mode_t::IMM)
-                                        || (inst_info.inst_kind == inst_t::LDY && inst_info.mode
-                                            != addr_mode_t::IMM)
-                                        || (inst_info.inst_kind == inst_t::CPX && inst_info.mode
-                                            != addr_mode_t::IMM)
-                                        || (inst_info.inst_kind == inst_t::CPY && inst_info.mode
-                                            != addr_mode_t::IMM)
-                                        || (inst_info.inst_kind == inst_t::CMP && inst_info.mode
-                                            != addr_mode_t::IMM) || inst_info.inst_kind == inst_t::INC
-                                        || inst_info.inst_kind == inst_t::DEC || inst_info.inst_kind
-                                        == inst_t::ASL || inst_info.inst_kind == inst_t::LSR
-                                        || inst_info.inst_kind == inst_t::ROL || inst_info.inst_kind
-                                        == inst_t::ROR
-                                        || (inst_info.inst_kind == inst_t::ADC && inst_info.mode
-                                            != addr_mode_t::IMM)
-                                        || (inst_info.inst_kind == inst_t::SBC && inst_info.mode
-                                            != addr_mode_t::IMM)
-                                        || (inst_info.inst_kind == inst_t::ORA && inst_info.mode
-                                            != addr_mode_t::IMM)
-                                        || (inst_info.inst_kind == inst_t::AND && inst_info.mode
-                                            != addr_mode_t::IMM)
-                                        || (inst_info.inst_kind == inst_t::EOR && inst_info.mode
-                                            != addr_mode_t::IMM)
-                                        || (inst_info.inst_kind == inst_t::STA
-                                            && (inst_info.mode == addr_mode_t::INDX || inst_info.mode
-                                                == addr_mode_t::INDY))) {
-                                        state = cpu_state_t::OP2;
+                                // STA_ZPはoperandをそのまま書き込み先にできるが、
+                                // BIT/ANDのZP系はoperandが指すメモリ値を読む必要がある。
+                                if (inst_info.inst_kind == inst_t::BIT
+                                    || (inst_info.inst_kind == inst_t::LDA && inst_info.mode
+                                        != addr_mode_t::IMM)
+                                    || (inst_info.inst_kind == inst_t::LDX && inst_info.mode
+                                        != addr_mode_t::IMM)
+                                    || (inst_info.inst_kind == inst_t::LDY && inst_info.mode
+                                        != addr_mode_t::IMM)
+                                    || (inst_info.inst_kind == inst_t::CPX && inst_info.mode
+                                        != addr_mode_t::IMM)
+                                    || (inst_info.inst_kind == inst_t::CPY && inst_info.mode
+                                        != addr_mode_t::IMM)
+                                    || (inst_info.inst_kind == inst_t::CMP && inst_info.mode
+                                        != addr_mode_t::IMM) || inst_info.inst_kind == inst_t::INC
+                                    || inst_info.inst_kind == inst_t::DEC || inst_info.inst_kind
+                                    == inst_t::ASL || inst_info.inst_kind == inst_t::LSR
+                                    || inst_info.inst_kind == inst_t::ROL || inst_info.inst_kind
+                                    == inst_t::ROR
+                                    || (inst_info.inst_kind == inst_t::ADC && inst_info.mode
+                                        != addr_mode_t::IMM)
+                                    || (inst_info.inst_kind == inst_t::SBC && inst_info.mode
+                                        != addr_mode_t::IMM)
+                                    || (inst_info.inst_kind == inst_t::ORA && inst_info.mode
+                                        != addr_mode_t::IMM)
+                                    || (inst_info.inst_kind == inst_t::AND && inst_info.mode
+                                        != addr_mode_t::IMM)
+                                    || (inst_info.inst_kind == inst_t::EOR && inst_info.mode
+                                        != addr_mode_t::IMM)
+                                    || (inst_info.inst_kind == inst_t::STA
+                                        && (inst_info.mode == addr_mode_t::INDX || inst_info.mode
+                                            == addr_mode_t::INDY))) {
+                                    if (inst_info.mode == addr_mode_t::INDX || inst_info.mode == addr_mode_t::INDY) {
+                                        state = cpu_state_t::OP1;
                                     } else {
-                                        state = cpu_state_t::EXEC;
+                                        state = cpu_state_t::OP2;
                                     }
+                                } else {
+                                    state = cpu_state_t::EXEC;
                                 }
                             }
 
                             addr_mode_t::ABS, addr_mode_t::ABSX, addr_mode_t::ABSY, addr_mode_t::IND: {
                                 cpubus.addr = reg_pc + 1;
-                                mem_ready   = 1;
-                                if (mem_ready) {
-                                    mem_ready = 0;
-                                    state     = cpu_state_t::OP1;
-                                }
+                                state     = cpu_state_t::OP1;
                             }
                             default: {
                                 state = cpu_state_t::FETCH;
@@ -807,49 +773,43 @@ module cpu (
                         addr_mode_t::ABS: {
                             op1         = cpubus.rdata;
                             cpubus.addr = reg_pc + 2;
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                if (decoded_inst == inst_t::LDA || decoded_inst == inst_t::BIT || decoded_inst
-                                    == inst_t::LDX || decoded_inst == inst_t::LDY || decoded_inst == inst_t::CPY
-                                    || decoded_inst == inst_t::CPX || decoded_inst == inst_t::CMP || decoded_inst
-                                    == inst_t::INC || decoded_inst == inst_t::DEC || decoded_inst == inst_t::ASL
-                                    || decoded_inst == inst_t::LSR || decoded_inst == inst_t::ROL || decoded_inst
-                                    == inst_t::ROR || decoded_inst == inst_t::ADC || decoded_inst == inst_t::SBC
-                                    || decoded_inst == inst_t::ORA || decoded_inst == inst_t::AND || decoded_inst
-                                    == inst_t::EOR) {
-                                    state = cpu_state_t::OP2;
-                                } else {
-                                    state = cpu_state_t::EXEC;
-                                }
+                            if (decoded_inst == inst_t::LDA || decoded_inst == inst_t::BIT || decoded_inst
+                                == inst_t::LDX || decoded_inst == inst_t::LDY || decoded_inst == inst_t::CPY
+                                || decoded_inst == inst_t::CPX || decoded_inst == inst_t::CMP || decoded_inst
+                                == inst_t::INC || decoded_inst == inst_t::DEC || decoded_inst == inst_t::ASL
+                                || decoded_inst == inst_t::LSR || decoded_inst == inst_t::ROL || decoded_inst
+                                == inst_t::ROR || decoded_inst == inst_t::ADC || decoded_inst == inst_t::SBC
+                                || decoded_inst == inst_t::ORA || decoded_inst == inst_t::AND || decoded_inst
+                                == inst_t::EOR) {
+                                state = cpu_state_t::OP2;
+                            } else {
+                                state = cpu_state_t::EXEC;
                             }
                         }
                         addr_mode_t::ABSX: {
                             op1         = cpubus.rdata;
                             cpubus.addr = reg_pc + 2;
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::OP2;
-                            }
+                            state     = cpu_state_t::OP2;
                         }
                         addr_mode_t::ABSY: {
                             op1         = cpubus.rdata;
                             cpubus.addr = reg_pc + 2;
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::OP2;
-                            }
+                            state     = cpu_state_t::OP2;
                         }
                         addr_mode_t::IND: {
                             op1         = cpubus.rdata;
                             cpubus.addr = reg_pc + 2;
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::OP2;
-                            }
+                            state     = cpu_state_t::OP2;
+                        }
+                        addr_mode_t::INDX: {
+                            // 引数へXを加えたZero Page位置からポインタを読む
+                            cpubus.addr = {8'h00, cpubus.rdata + reg_x};
+                            state       = cpu_state_t::OP2;
+                        }
+                        addr_mode_t::INDY: {
+                            // 引数自身が示すZero Page位置からポインタを読む
+                            cpubus.addr = {8'h00, cpubus.rdata};
+                            state       = cpu_state_t::OP2;
                         }
                         default: {
                             state = cpu_state_t::FETCH;
@@ -862,78 +822,43 @@ module cpu (
                         addr_mode_t::ZP: {
                             // BIT/AND ZP用: $00xxを読ませ、次のEXECで返ってきた値を使う。
                             cpubus.addr = {8'h00, cpubus.rdata};
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::EXEC;
-                            }
+                            state     = cpu_state_t::EXEC;
                         }
                         addr_mode_t::ZPX: {
                             cpubus.addr = {8'h00, cpubus.rdata + reg_x};
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::EXEC;
-                            }
+                            state     = cpu_state_t::EXEC;
                         }
                         addr_mode_t::ZPY: {
                             cpubus.addr = {8'h00, cpubus.rdata + reg_y};
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::EXEC;
-                            }
+                            state     = cpu_state_t::EXEC;
                         }
                         addr_mode_t::INDX: {
-                            ptr_addr    = cpubus.rdata + reg_x;
-                            cpubus.addr = {8'h00, cpubus.rdata + reg_x};
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::OP3;
-                            }
+                            // ポインタ下位byteを保存し、次のZero Page位置を読む
+                            op1         = cpubus.rdata;
+                            cpubus.addr = {8'h00, cpubus.addr[7:0] + 8'd1};
+                            state     = cpu_state_t::OP3;
                         }
                         addr_mode_t::INDY: {
-                            ptr_addr    = cpubus.rdata;
-                            cpubus.addr = {8'h00, cpubus.rdata};
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::OP3;
-                            }
+                            op1         = cpubus.rdata;
+                            cpubus.addr = {8'h00, cpubus.addr[7:0] + 8'd1};
+                            state     = cpu_state_t::OP3;
                         }
                         addr_mode_t::ABS: {
                             cpubus.addr = {cpubus.rdata, op1};
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::EXEC;
-                            }
+                            state     = cpu_state_t::EXEC;
                         }
                         addr_mode_t::ABSX: {
                             cpubus.addr = {cpubus.rdata, op1} + reg_x;
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::EXEC;
-                            }
+                            state     = cpu_state_t::EXEC;
                         }
                         addr_mode_t::ABSY: {
                             cpubus.addr = {cpubus.rdata, op1} + reg_y;
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::EXEC;
-                            }
+                            state     = cpu_state_t::EXEC;
                         }
                         addr_mode_t::IND: {
                             return_addr = {cpubus.rdata, op1};
                             cpubus.addr = {cpubus.rdata, op1};
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::JMP_IND_LO;
-                            }
+                            state     = cpu_state_t::JMP_IND_LO;
                         }
                         default: {
                             state = cpu_state_t::FETCH;
@@ -943,40 +868,17 @@ module cpu (
 
                 cpu_state_t::OP3: {
                     case (addr_mode) {
-                        addr_mode_t::INDX, addr_mode_t::INDY: {
-                            op1         = cpubus.rdata;
-                            cpubus.addr = {8'h00, ptr_addr + 8'd1};
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::OP4;
-                            }
-                        }
-                        default: {
-                            state = cpu_state_t::FETCH;
-                        }
-                    }
-                }
-
-                cpu_state_t::OP4: {
-                    case (addr_mode) {
                         addr_mode_t::INDX: {
+                            // 受け取った上位byteと下位byteから実効アドレスを作る
                             eff_addr    = {cpubus.rdata, op1};
                             cpubus.addr = {cpubus.rdata, op1};
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::EXEC;
-                            }
+                            state     = cpu_state_t::EXEC;
                         }
                         addr_mode_t::INDY: {
+                            // ポインタを完成してからYを加える
                             eff_addr    = {cpubus.rdata, op1} + reg_y;
                             cpubus.addr = {cpubus.rdata, op1} + reg_y;
-                            mem_ready   = 1;
-                            if (mem_ready) {
-                                mem_ready = 0;
-                                state     = cpu_state_t::EXEC;
-                            }
+                            state     = cpu_state_t::EXEC;
                         }
                         default: {
                             state = cpu_state_t::FETCH;
@@ -988,11 +890,7 @@ module cpu (
                     op1 = cpubus.rdata;
                     // 6502のJMP ($xxFF)バグ: high byteは次ページではなく同じページの$xx00から読む
                     cpubus.addr = {return_addr[15:8], return_addr[7:0] + 8'd1};
-                    mem_ready   = 1;
-                    if (mem_ready) {
-                        mem_ready = 0;
-                        state     = cpu_state_t::JMP_IND_HI;
-                    }
+                    state     = cpu_state_t::JMP_IND_HI;
                 }
 
                 cpu_state_t::JMP_IND_HI: {
@@ -1375,7 +1273,6 @@ module cpu (
                     cpubus.wen   = 1'b1;
                     reg_sp       = reg_sp - 1;
                     reg_p.interrupt_disable     = 1'b1;
-                    mem_ready    = 0;
                     state        = cpu_state_t::BRK_VECTOR_LO;
                 }
                 cpu_state_t::BRK_VECTOR_LO: {
@@ -1415,7 +1312,6 @@ module cpu (
                     cpubus.wen   = 1'b1;
                     reg_sp       = reg_sp - 1;
                     reg_p.interrupt_disable     = 1'b1;
-                    mem_ready    = 0;
                     state        = cpu_state_t::NMI_VECTOR_LO;
                 }
                 cpu_state_t::NMI_VECTOR_LO: {
@@ -1477,18 +1373,12 @@ module cpu (
                     op1         = cpubus.rdata;
                     cpubus.addr = {8'h01, reg_sp + 8'd2};
                     reg_sp      = reg_sp + 1;
-                    mem_ready   = 1'b1;
                     state       = cpu_state_t::RTS_WAIT_HI;
                 }
                 cpu_state_t::RTS_WAIT_HI: {
-                    mem_ready = 1'b1;
-                    if (mem_ready) {
-                        mem_ready = 1'b0;
-                        state     = cpu_state_t::RTS_PULL_HI;
-                    }
+                    state     = cpu_state_t::RTS_PULL_HI;
                 }
                 cpu_state_t::RTS_PULL_HI: {
-                    mem_ready = 1'b0;
                     reg_sp    = reg_sp + 1;
                     reg_pc    = {cpubus.rdata, op1} + 16'd1;
                     state     = cpu_state_t::FETCH;
