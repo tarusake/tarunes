@@ -539,10 +539,11 @@ pub module ppu (
                 sprite_row          = eval_sprite_row;
                 sprite_is_zero      = eval_sprite_is_zero;
                 sprite_eval_count   = eval_sprite_count;
-            } else if (cycle >= 257 && cycle <: 289) {
+            } else if (rendering_enabled && (scanline <: VISIBLE_SCANLINES || scanline == PRE_RENDER_SCANLINE)
+                && cycle >= 257 && cycle <: 321) {
                 let sprite_fetch_cycle: logic<9> = cycle - 257;
-                let sprite_fetch_slot : logic<3> = sprite_fetch_cycle[4:2];
-                let sprite_fetch_phase: logic<2> = sprite_fetch_cycle[1:0];
+                let sprite_fetch_slot : logic<3> = sprite_fetch_cycle[5:3];
+                let sprite_fetch_phase: logic<3> = sprite_fetch_cycle[2:0];
                 // 空きスプライト枠ではダミーのタイル$FFを読み出す。
                 let fetch_tile: logic<8> = if sprite_valid[sprite_fetch_slot] ? sprite_tile[sprite_fetch_slot] : 8'hFF;
                 // 8x16ではtile番号bit 0がCHR bankを選び、上下8行で偶数・奇数tileを使う。
@@ -558,18 +559,27 @@ pub module ppu (
 
                 case (sprite_fetch_phase) {
                     0: {
-                        ppu_addr_render = sprite_chr_addr;
-                    }
-                    1: {
-                        ppu_addr_render = sprite_chr_addr + 8;
+                        // スプライト取得前のダミーネームテーブル読み出し。
+                        ppu_addr_render = bg_nt_addr(reg_v);
                     }
                     2: {
-                        sprite_pattern_low[sprite_fetch_slot] = ppubus.rdata;
+                        ppu_addr_render = bg_nt_addr(reg_v);
                     }
-                    3: {
-                        sprite_pattern_high[sprite_fetch_slot] = ppubus.rdata;
+                    4: {
+                        ppu_addr_render = sprite_chr_addr;
+                    }
+                    6: {
+                        sprite_pattern_low[sprite_fetch_slot] = ppubus.rdata;
+                        ppu_addr_render = sprite_chr_addr + 8;
                     }
                 }
+            }
+
+            // 上位パターンの応答は次の枠の先頭で受け取る。
+            if (rendering_enabled && (scanline <: VISIBLE_SCANLINES || scanline == PRE_RENDER_SCANLINE)
+                && cycle >= 265 && cycle <= 321 && cycle[2:0] == 1) {
+                let completed_slot: logic<3> = (cycle - 265) >> 3;
+                sprite_pattern_high[completed_slot] = ppubus.rdata;
             }
         }
     }

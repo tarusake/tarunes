@@ -52,6 +52,8 @@ module test_ppu_register_access {
             case ppubus.addr {
                 14'h2F00: ppubus.rdata = 8'hA5;
                 14'h2000: ppubus.rdata = 8'h5A;
+                14'h1036: ppubus.rdata = 8'h96;
+                14'h103E: ppubus.rdata = 8'h69;
                 default : ppubus.rdata = 0;
             }
         }
@@ -200,8 +202,14 @@ module test_ppu_register_access {
         $assert(dut.eval_sprite_row[0] == 4'd14);
 
         // 8x16の下半分は奇数tile側となり、tile番号bit 0で選んだbank 1を参照する。
-        clk.next(240);
+        clk.next(244);
         $assert(dut.ppu_addr_render == 14'h1036);
+        clk.next(2);
+        $assert(dut.ppu_addr_render == 14'h103E);
+        $assert(dut.sprite_pattern_low[0] == 8'h96);
+        clk.next(2);
+        $assert(dut.sprite_pattern_high[0] == 8'h69);
+        $assert(dut.ppu_addr_render[13:12] == 2'b10);
 
         // 空きスプライト枠の8x16読み出しはタイル$FFのCHR bank 1を参照する。
         for i in 0..9 {
@@ -209,7 +217,7 @@ module test_ppu_register_access {
             write_register(3'h4, 8'hFF);
         }
         clk.next(341 * 2);
-        clk.next(341 + 259 - cycle);
+        clk.next(341 + 262 - cycle);
         $assert(!dut.sprite_valid[0]);
         $assert(dut.ppu_addr_render[12]);
         $assert(dut.ppu_addr_render[11:5] == 7'h7F);
