@@ -1,0 +1,317 @@
+/// FAT32のルートディレクトリから指定した8.3形式のファイルを読み出す。
+/// 512バイトセクタのMBRまたはパーティションなしのFAT32に対応する。
+/// FATを辿って断片化したディレクトリとファイルを読み出し、末尾のパディングは出力しない。
+pub module fat32_reader #(
+    // MARIO3  NES
+    param FILE_NAME: logic<88> = 88'h4D4152494F3320204E4553,
+) (
+    clk             : input  clock    ,
+    rst             : input  reset    ,
+    block_ready     : input  logic    ,
+    block_data_valid: input  logic    ,
+    block_data      : input  logic<8> ,
+    block_done      : input  logic    ,
+    block_error     : input  logic    ,
+    block_req       : output logic    ,
+    block_lba       : output logic<32>,
+    block_data_ready: output logic    ,
+    file_ready      : input  logic    ,
+    file_found      : output logic    ,
+    file_size       : output logic<32>,
+    file_valid      : output logic    ,
+    file_data       : output logic<8> ,
+    done            : output logic    ,
+    error           : output logic    ,
+) {
+    enum state_t {
+        REQUEST,
+        RECEIVE,
+        PROCESS,
+        DONE,
+        ERROR,
+    }
+    enum sector_t {
+        BOOT_OR_MBR,
+        BOOT,
+        DIRECTORY,
+        DIRECTORY_FAT,
+        FILE_DATA,
+        FILE_FAT,
+    }
+    var state        : state_t     ;
+    var sector       : sector_t    ;
+    var byte_count   : logic   <10>;
+    var word_shift   : logic   <32>;
+    var word_value   : logic   <32>;
+    var volume_lba   : logic   <32>;
+    var fat_lba      : logic   <32>;
+    var data_lba     : logic   <32>;
+    var cluster      : logic   <28>;
+    var max_cluster  : logic   <32>;
+    var sector_offset: logic   <8> ;
+    var remaining    : logic   <32>;
+    var dir_remaining: logic   <32>;
+    var next_cluster : logic   <28>;
+
+    var partition_type     : logic<8> ;
+    var partition_lba      : logic<32>;
+    var jump_valid         : logic    ;
+    var signature          : logic<16>;
+    var bytes_per_sector   : logic<16>;
+    var sectors_per_cluster: logic<8> ;
+    var reserved_sectors   : logic<16>;
+    var fat_count          : logic<8> ;
+    var root_entries       : logic<16>;
+    var fat_size16         : logic<16>;
+    var total_sectors      : logic<32>;
+    var fat_size           : logic<32>;
+    var fat_flags          : logic<16>;
+    var root_cluster       : logic<28>;
+    var cluster_shift      : logic<3> ;
+    var data_offset        : logic<32>;
+    var boot_valid         : logic    ;
+
+    var dir_end      : logic    ;
+    var entry_name   : logic<88>;
+    var entry_match  : logic    ;
+    var entry_cluster: logic<32>;
+    var file_cluster : logic<28>;
+
+    assign word_value       = {block_data, word_shift[31:8]};
+    assign block_req        = state == state_t::REQUEST && block_ready;
+    assign file_valid       = state == state_t::RECEIVE && sector == sector_t::FILE_DATA && remaining != 0
+        && block_data_valid;
+    assign file_data        = block_data;
+    assign block_data_ready = state == state_t::RECEIVE && (!file_valid || file_ready);
+    assign done             = state == state_t::DONE;
+    assign error            = state == state_t::ERROR;
+
+    // FAT32では1セクタに128個のFATエントリが入る。
+    always_comb {
+        case (sector) {
+            sector_t::BOOT_OR_MBR                      : block_lba = 0;
+            sector_t::BOOT                             : block_lba = volume_lba;
+            sector_t::DIRECTORY_FAT, sector_t::FILE_FAT: block_lba = fat_lba + (cluster >> 7);
+            default                                    : block_lba = data_lba + ((cluster - 2) << cluster_shift)
+                + sector_offset;
+        }
+    }
+
+    // クラスタ内セクタ数は2のべき乗なのでシフト量に変換する。
+    always_comb {
+        case (sectors_per_cluster) {
+            1      : cluster_shift = 0;
+            2      : cluster_shift = 1;
+            4      : cluster_shift = 2;
+            8      : cluster_shift = 3;
+            16     : cluster_shift = 4;
+            32     : cluster_shift = 5;
+            64     : cluster_shift = 6;
+            default: cluster_shift = 7;
+        }
+    }
+    assign data_offset = reserved_sectors + (if fat_count == 2 ? fat_size << 1 : fat_size);
+    assign boot_valid  = jump_valid && signature == 16'hAA55 && bytes_per_sector == 512 && sectors_per_cluster != 0
+        && (sectors_per_cluster & (sectors_per_cluster - 1)) == 0 && reserved_sectors != 0
+        && (fat_count == 1 || fat_count == 2) && root_entries == 0 && fat_size16 == 0 && fat_size != 0 && root_cluster
+        >= 2 && reserved_sectors <: total_sectors && data_offset <: total_sectors && fat_size
+        <= ((total_sectors - reserved_sectors) >> (if fat_count == 2 ? 1 : 0))
+        && (!fat_flags[7] || fat_flags[3:0] <: fat_count);
+
+    // セクタを受信しながら必要なメタデータを抽出し、次の読み出し先を決める。
+    always_ff {
+        if_reset {
+            state               = state_t::REQUEST;
+            sector              = sector_t::BOOT_OR_MBR;
+            byte_count          = 0;
+            word_shift          = 0;
+            volume_lba          = 0;
+            fat_lba             = 0;
+            data_lba            = 0;
+            cluster             = 0;
+            max_cluster         = 0;
+            sector_offset       = 0;
+            remaining           = 0;
+            dir_remaining       = 0;
+            next_cluster        = 0;
+            partition_type      = 0;
+            partition_lba       = 0;
+            jump_valid          = 0;
+            signature           = 0;
+            bytes_per_sector    = 0;
+            sectors_per_cluster = 0;
+            reserved_sectors    = 0;
+            fat_count           = 0;
+            root_entries        = 0;
+            fat_size16          = 0;
+            total_sectors       = 0;
+            fat_size            = 0;
+            fat_flags           = 0;
+            root_cluster        = 0;
+            dir_end             = 0;
+            entry_name          = 0;
+            entry_match         = 0;
+            entry_cluster       = 0;
+            file_cluster        = 0;
+            file_found          = 0;
+            file_size           = 0;
+        } else if block_error {
+            state = state_t::ERROR;
+        } else {
+            case (state) {
+                state_t::REQUEST: {
+                    if (block_ready) {
+                        byte_count = 0;
+                        word_shift = 0;
+                        state      = state_t::RECEIVE;
+                    }
+                }
+                state_t::RECEIVE: {
+                    if (block_data_valid && block_data_ready) {
+                        byte_count += 1;
+                        word_shift =  word_value;
+                        case (sector) {
+                            sector_t::BOOT_OR_MBR, sector_t::BOOT: {
+                                // BPBのリトルエンディアン項目とMBRのパーティション開始LBAを取得する。
+                                case (byte_count) {
+                                    0                 : jump_valid          = block_data == 8'hEB || block_data
+                                        == 8'hE9;
+                                    12                : bytes_per_sector    = word_value[31:16];
+                                    13                : sectors_per_cluster = block_data;
+                                    15                : reserved_sectors    = word_value[31:16];
+                                    16                : fat_count           = block_data;
+                                    18                : root_entries        = word_value[31:16];
+                                    23                : fat_size16          = word_value[31:16];
+                                    35                : total_sectors       = word_value;
+                                    39                : fat_size            = word_value;
+                                    41                : fat_flags           = word_value[31:16];
+                                    47                : root_cluster        = word_value[27:0];
+                                    450, 466, 482, 498: partition_type      = block_data;
+                                    457, 473, 489, 505: {
+                                        if (partition_lba == 0
+                                            && (partition_type == 8'h0B || partition_type == 8'h0C)) {
+                                            partition_lba = word_value;
+                                        }
+                                    }
+                                    511    : signature = word_value[31:16];
+                                    default: {}
+                                }
+                            }
+                            sector_t::DIRECTORY: {
+                                if (!file_found && !dir_end) {
+                                    if (byte_count[4:0] <: 11) {
+                                        entry_name = {entry_name[79:0], block_data};
+                                        if (byte_count[4:0] == 0 && block_data == 0) {
+                                            dir_end = 1;
+                                        }
+                                    } else {
+                                        case (byte_count[4:0]) {
+                                            11: entry_match          = entry_name == FILE_NAME && (block_data & 8'h18)
+                                                == 0;
+                                            21: entry_cluster[31:16] = word_value[31:16];
+                                            27: entry_cluster[15:0]  = word_value[31:16];
+                                            31: {
+                                                if (entry_match) {
+                                                    file_found   = 1;
+                                                    file_cluster = entry_cluster[27:0];
+                                                    file_size    = word_value;
+                                                }
+                                            }
+                                            default: {}
+                                        }
+                                    }
+                                }
+                            }
+                            sector_t::DIRECTORY_FAT, sector_t::FILE_FAT: {
+                                if (byte_count[8:0] == {cluster[6:0], 2'b11}) {
+                                    next_cluster = word_value[27:0];
+                                }
+                            }
+                            sector_t::FILE_DATA: {
+                                if (remaining != 0) {
+                                    remaining -= 1;
+                                }
+                            }
+                        }
+                    }
+                    if (block_done) {
+                        state = if byte_count == 512 ? state_t::PROCESS : state_t::ERROR;
+                    }
+                }
+                state_t::PROCESS: {
+                    state = state_t::REQUEST;
+                    case (sector) {
+                        sector_t::BOOT_OR_MBR, sector_t::BOOT: {
+                            if (boot_valid) {
+                                let cluster_max: logic<32> = ((total_sectors - data_offset) >> cluster_shift) + 1;
+                                if (root_cluster <= cluster_max && cluster_max <: 32'h0FFFFFF7 && (cluster_max >> 7)
+                                    <: fat_size && volume_lba <= 32'hFFFFFFFF - total_sectors) {
+                                    fat_lba       = volume_lba + reserved_sectors
+                                        + (if fat_flags[7] && fat_flags[0] ? fat_size : 0);
+                                    data_lba      = volume_lba + data_offset;
+                                    cluster       = root_cluster;
+                                    max_cluster   = cluster_max;
+                                    dir_remaining = cluster_max - 1;
+                                    sector_offset = 0;
+                                    sector        = sector_t::DIRECTORY;
+                                } else {
+                                    state = state_t::ERROR;
+                                }
+                            } else if (sector == sector_t::BOOT_OR_MBR && signature == 16'hAA55 && partition_lba != 0) {
+                                volume_lba = partition_lba;
+                                sector     = sector_t::BOOT;
+                            } else {
+                                state = state_t::ERROR;
+                            }
+                        }
+                        sector_t::DIRECTORY: {
+                            if (file_found) {
+                                if (file_size == 0) {
+                                    state = state_t::DONE;
+                                } else if (file_cluster >= 2 && file_cluster <= max_cluster) {
+                                    cluster       = file_cluster;
+                                    remaining     = file_size;
+                                    sector_offset = 0;
+                                    sector        = sector_t::FILE_DATA;
+                                } else {
+                                    state = state_t::ERROR;
+                                }
+                            } else if (dir_end) {
+                                state = state_t::ERROR;
+                            } else if (sector_offset == sectors_per_cluster - 1) {
+                                sector = sector_t::DIRECTORY_FAT;
+                            } else {
+                                sector_offset += 1;
+                            }
+                        }
+                        sector_t::FILE_DATA: {
+                            if (remaining == 0) {
+                                state = state_t::DONE;
+                            } else if (sector_offset == sectors_per_cluster - 1) {
+                                sector = sector_t::FILE_FAT;
+                            } else {
+                                sector_offset += 1;
+                            }
+                        }
+                        sector_t::DIRECTORY_FAT, sector_t::FILE_FAT: {
+                            if (next_cluster >= 2 && next_cluster <= max_cluster && next_cluster != cluster
+                                && (sector == sector_t::FILE_FAT || dir_remaining != 0)) {
+                                cluster       = next_cluster;
+                                sector_offset = 0;
+                                if (sector == sector_t::DIRECTORY_FAT) {
+                                    dir_remaining -= 1;
+                                    sector        =  sector_t::DIRECTORY;
+                                } else {
+                                    sector = sector_t::FILE_DATA;
+                                }
+                            } else {
+                                state = state_t::ERROR;
+                            }
+                        }
+                    }
+                }
+                default: {}
+            }
+        }
+    }
+}
