@@ -291,6 +291,10 @@ pub module ppu (
 
             if ((reg_mask.show_background || reg_mask.show_sprites)
                 && (scanline <: VISIBLE_SCANLINES || scanline == PRE_RENDER_SCANLINE)) {
+                // スプライト取得期間中はOAMADDRを0に保つ。
+                if (cycle >= 256 && cycle <: 320) {
+                    reg_oam_addr = 0;
+                }
                 if (cycle == 255) {
                     reg_v = increment_bg_y(increment_bg_x(reg_v));
                 } else if ((cycle <: 256 || (cycle >= 320 && cycle <: 336)) && cycle[2:0] == 7) {

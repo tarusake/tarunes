@@ -212,10 +212,12 @@ module test_ppu_register_access {
         $assert(dut.ppu_addr_render[13:12] == 2'b10);
 
         // 空きスプライト枠の8x16読み出しはタイル$FFのCHR bank 1を参照する。
+        write_register(3'h1, 8'h00);
         for i in 0..9 {
             write_register(3'h3, i * 4);
             write_register(3'h4, 8'hFF);
         }
+        write_register(3'h1, 8'h10);
         clk.next(341 * 2);
         clk.next(341 + 262 - cycle);
         $assert(!dut.sprite_valid[0]);
@@ -227,6 +229,21 @@ module test_ppu_register_access {
         $assert(dut.ppu_addr_render[13:12] == 2'b10);
         clk.next(2);
         $assert(dut.ppu_addr_render[13:12] == 2'b10);
+
+        // 描画中のスプライト取得期間にOAMADDRは0へ戻る。
+        write_register(3'h3, 8'h80);
+        $assert(dut.reg_oam_addr == 8'h80);
+        clk.next(341 + 257 - cycle);
+        $assert(dut.reg_oam_addr == 0);
+        write_register(3'h3, 8'h40);
+        $assert(dut.reg_oam_addr == 0);
+
+        // VBlank中は保持し、プリレンダー走査線でも取得期間にクリアする。
+        clk.next((241 - scanline) * 341 + 10 - cycle);
+        write_register(3'h3, 8'h20);
+        $assert(dut.reg_oam_addr == 8'h20);
+        clk.next(20 * 341 + 257 - cycle);
+        $assert(dut.reg_oam_addr == 0);
 
         $finish();
     }
