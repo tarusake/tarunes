@@ -187,7 +187,8 @@ pub module ppu (
                                 oam[reg_oam_addr[7:2]].tile = cpubus.wdata;
                             }
                             2: {
-                                oam[reg_oam_addr[7:2]].attr = cpubus.wdata;
+                                // 属性バイトのbit 2～4は実機PPUに存在しないため0として保存する。
+                                oam[reg_oam_addr[7:2]].attr = cpubus.wdata & 8'hE3;
                             }
                             default: {
                                 oam[reg_oam_addr[7:2]].x = cpubus.wdata;

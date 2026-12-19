@@ -96,7 +96,46 @@ module test_ppu_register_access {
 
         rst.assert();
 
+        // PPUCTRLのネームテーブル選択はtへ反映される。
+        write_register(3'h0, 8'h03);
+        $assert(dut.reg_t[11:10] == 2'b11);
+
+        // PPUSCROLLの1回目はcoarse Xとfine X、2回目はcoarse Yとfine Yを設定する。
+        write_register(3'h5, 8'h2D);
+        $assert(dut.reg_t[4:0] == 5'd5);
+        $assert(dut.fine_x_scroll == 3'd5);
+        $assert(dut.reg_w);
+        write_register(3'h5, 8'h9A);
+        $assert(dut.reg_t[9:5] == 5'd19);
+        $assert(dut.reg_t[14:12] == 3'd2);
+        $assert(!dut.reg_w);
+
+        // PPUSTATUSを読むとPPUSCROLL/PPUADDR共通の書き込みラッチが戻る。
+        write_register(3'h5, 8'h18);
+        $assert(dut.reg_w);
+        cpubus.addr = 3'h2;
+        cpubus.ren  = 1;
+        clk.next();
+        cpubus.ren = 0;
+        clk.next();
+        $assert(!dut.reg_w);
+
+        // PPUCTRL.2が1のときPPUDATAアクセス後のvは32進む。
+        write_register(3'h0, 8'h04);
+        set_ppu_address(14'h2000);
+        write_register(3'h7, 8'h55);
+        $assert(dut.reg_v[13:0] == 14'h2020);
+
+        // OAM属性の未実装bit 2～4は0になり、OAMADDRは$FFから$00へwrapする。
+        write_register(3'h3, 8'hFE);
+        write_register(3'h4, 8'hFF);
+        $assert(dut.oam[6'd63].attr == 8'hE3);
+        write_register(3'h4, 8'h7C);
+        $assert(dut.oam[6'd63].x == 8'h7C);
+        $assert(dut.reg_oam_addr == 0);
+
         // $3F10は$3F00の共通背景色エントリへミラーされる。
+        write_register(3'h0, 8'h00);
         set_ppu_address(14'h3F10);
         write_register(3'h7, 8'h2A);
         set_ppu_address(14'h3F00);
