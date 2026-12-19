@@ -355,7 +355,7 @@ pub module ppu (
     var sprite_x           : logic<8> [8];
     var sprite_tile        : logic<8> [8];
     var sprite_attr        : logic<8> [8];
-    var sprite_row         : logic<3> [8];
+    var sprite_row         : logic<4> [8];
     var sprite_pattern_low : logic<8> [8];
     var sprite_pattern_high: logic<8> [8];
     var sprite_is_zero     : logic    [8];
@@ -364,33 +364,36 @@ pub module ppu (
     var eval_sprite_x      : logic<8> [8];
     var eval_sprite_tile   : logic<8> [8];
     var eval_sprite_attr   : logic<8> [8];
-    var eval_sprite_row    : logic<3> [8];
+    var eval_sprite_row    : logic<4> [8];
     var eval_sprite_is_zero: logic    [8];
     var eval_sprite_count  : logic<4>    ;
 
     function sprite_on_line (
-        line : input logic<9>,
-        raw_y: input logic<8>,
+        line   : input logic<9>,
+        raw_y  : input logic<8>,
+        is_8x16: input logic   ,
     ) -> logic {
         let sprite_top: logic<9> = {1'b0, raw_y} + 1;
-        let sprite_end: logic<9> = sprite_top + 8;
+        let sprite_end: logic<9> = sprite_top + (if is_8x16 ? 16 : 8);
         return line >= sprite_top && line <: sprite_end;
     }
 
     function sprite_line_row (
-        line : input logic<9>,
-        raw_y: input logic<8>,
-        attr : input logic<8>,
-    ) -> logic<3> {
+        line   : input logic<9>,
+        raw_y  : input logic<8>,
+        attr   : input logic<8>,
+        is_8x16: input logic   ,
+    ) -> logic<4> {
         let sprite_top: logic<9> = {1'b0, raw_y} + 1;
-        let raw_row   : logic<3> = line[2:0] - sprite_top[2:0];
-        return if attr[7] ? 7 - raw_row : raw_row;
+        let raw_row   : logic<4> = line[3:0] - sprite_top[3:0];
+        let last_row  : logic<4> = if is_8x16 ? 15 : 7;
+        return if attr[7] ? last_row - raw_row : raw_row;
     }
 
     // 走査線評価中に9個目のスプライトを見つけたサイクルだけ通知する。
     always_comb {
         sprite_overflow_hit = visible && cycle <: 64 && sprite_eval_line <: 240 && eval_sprite_count >= 8
-            && sprite_on_line(sprite_eval_line, oam[cycle[5:0]].y);
+            && sprite_on_line(sprite_eval_line, oam[cycle[5:0]].y, reg_ctrl.sprite_size);
     }
 
     // VRAMとキャラクタROMからデータを取ってくる
@@ -493,7 +496,7 @@ pub module ppu (
                     let sprite_oam_y   : logic<8> = oam[oam_index].y;
                     let sprite_oam_attr: logic<8> = oam[oam_index].attr;
 
-                    if (sprite_on_line(sprite_eval_line, sprite_oam_y)) {
+                    if (sprite_on_line(sprite_eval_line, sprite_oam_y, reg_ctrl.sprite_size)) {
                         if (eval_sprite_count <: 8) {
                             eval_sprite_valid[eval_sprite_count[2:0]]   = 1;
                             eval_sprite_x[eval_sprite_count[2:0]]       = oam[oam_index].x;
@@ -503,6 +506,7 @@ pub module ppu (
                                 sprite_eval_line,
                                 sprite_oam_y,
                                 sprite_oam_attr,
+                                reg_ctrl.sprite_size,
                             );
                             eval_sprite_is_zero[eval_sprite_count[2:0]] = oam_index == 0;
                             eval_sprite_count                           = eval_sprite_count + 1;
@@ -528,12 +532,19 @@ pub module ppu (
                 sprite_is_zero      = eval_sprite_is_zero;
                 sprite_eval_count   = eval_sprite_count;
             } else if (cycle >= 257 && cycle <: 289) {
-                let sprite_fetch_cycle : logic<9>  = cycle - 257;
-                let sprite_fetch_slot  : logic<3>  = sprite_fetch_cycle[4:2];
-                let sprite_fetch_phase : logic<2>  = sprite_fetch_cycle[1:0];
-                let sprite_pattern_base: logic<14> = if reg_ctrl.sprite_pattern_table ? 14'h1000 : 14'h0000;
-                let sprite_chr_addr    : logic<14> = sprite_pattern_base + sprite_tile[sprite_fetch_slot] * 16
-                    + sprite_row[sprite_fetch_slot];
+                let sprite_fetch_cycle: logic<9> = cycle - 257;
+                let sprite_fetch_slot : logic<3> = sprite_fetch_cycle[4:2];
+                let sprite_fetch_phase: logic<2> = sprite_fetch_cycle[1:0];
+                // 8x16ではtile番号bit 0がCHR bankを選び、上下8行で偶数・奇数tileを使う。
+                let sprite_chr_addr: logic<14> = if reg_ctrl.sprite_size ?
+                    {
+                        1'b0, sprite_tile[sprite_fetch_slot][0], sprite_tile[sprite_fetch_slot][7:1],
+                        sprite_row[sprite_fetch_slot][3], 1'b0, sprite_row[sprite_fetch_slot][2:0]
+                    }
+                :
+                    (if reg_ctrl.sprite_pattern_table ? 14'h1000 : 14'h0000) + sprite_tile[sprite_fetch_slot] * 16
+                        + sprite_row[sprite_fetch_slot]
+                ;
 
                 case (sprite_fetch_phase) {
                     0: {

@@ -244,7 +244,7 @@ CHR RAM タイプの ROM は CHR ROM を含まないため、`*_chr.hex` は生�
 
 CPU からは `$2006` / `$2007` 相当のレジスタ経由で VRAM / Palette RAM にアクセスします。スプライトは `$2003` / `$2004` 相当のレジスタで内部 OAM に書き込み、PPU のレンダリング経路で背景と合成されます。PPU のレンダリング経路は CHR ROM と VRAM を参照し、トップモジュールから内部 palette index と HDMI RGB 出力を生成します。
 
-現在のスプライト実装は 8x8 モード、透明色、スプライトパレット、水平/垂直反転、背景前後優先度、sprite zero hit、基本的な sprite overflow 検出に対応しています。`$4014` OAM DMA は WRAM (`$0000-$1FFF`) 転送元に対応していますが、実機の 513/514 サイクル差は未実装です。8x16 スプライトと実機 PPU 固有の sprite overflow 誤検出は未実装です。
+現在のスプライト実装は 8x8/8x16 モード、透明色、スプライトパレット、水平/垂直反転、背景前後優先度、sprite zero hit、基本的な sprite overflow 検出に対応しています。`$4014` OAM DMA は WRAM (`$0000-$1FFF`) 転送元に対応していますが、実機の 513/514 サイクル差は未実装です。実機 PPU 固有の sprite overflow 誤検出は未実装です。
 
 ## CPU
 

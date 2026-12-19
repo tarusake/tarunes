@@ -168,6 +168,12 @@ module test_ppu_register_access {
             write_register(3'h3, i * 4);
             write_register(3'h4, 8'h00);
         }
+        // 8x16・上下反転のsprite 0には、bank 1のtile $02/$03を使わせる。
+        write_register(3'h0, 8'h20);
+        write_register(3'h3, 8'h01);
+        write_register(3'h4, 8'h03);
+        write_register(3'h3, 8'h02);
+        write_register(3'h4, 8'h80);
 
         // プリレンダー走査線で古いoverflowをクリアし、次フレームで再評価する。
         clk.next(260 * 341);
@@ -178,6 +184,11 @@ module test_ppu_register_access {
         frame_sync = 0;
         clk.next(16);
         $assert(dut.reg_status.sprite_overflow);
+        $assert(dut.eval_sprite_row[0] == 4'd15);
+
+        // 8x16の最下行は奇数tile側となり、tile番号bit 0で選んだbank 1を参照する。
+        clk.next(242);
+        $assert(dut.ppu_addr_render == 14'h1037);
 
         $finish();
     }
