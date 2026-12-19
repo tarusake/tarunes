@@ -3,15 +3,16 @@
 /// CPUアドレスは`$8000`を0とした15bit、PPUアドレスはCHR領域の14bitを受け取る。
 /// 現段階ではSuper Mario Bros. 3に合わせ、256 KiB PRG ROMと128 KiB CHR ROMを扱う。
 pub module mapper_mmc3 (
-    clk      : input  clock    ,
-    rst      : input  reset    ,
-    stall    : input  logic    ,
-    cpu_addr : input  logic<15>,
-    cpu_wdata: input  logic<8> ,
-    cpu_wen  : input  logic    ,
-    ppu_addr : input  logic<14>,
-    prg_addr : output logic<18>,
-    chr_addr : output logic<17>,
+    clk                 : input  clock    ,
+    rst                 : input  reset    ,
+    stall               : input  logic    ,
+    cpu_addr            : input  logic<15>,
+    cpu_wdata           : input  logic<8> ,
+    cpu_wen             : input  logic    ,
+    ppu_addr            : input  logic<14>,
+    prg_addr            : output logic<18>,
+    chr_addr            : output logic<17>,
+    mirroring_horizontal: output logic    ,
 ) {
     var bank_select  : logic<3>    ;
     var prg_mode     : logic       ;
@@ -20,24 +21,38 @@ pub module mapper_mmc3 (
     var prg_bank     : logic<5>    ;
     var chr_bank     : logic<7>    ;
 
-    // `$8000/$8001`への書き込みでbank選択とbank番号を更新する。
+    // CPU書き込みでbank選択、bank番号、nametable mirroringを更新する。
     always_ff {
         if_reset {
-            bank_select   = 0;
-            prg_mode      = 0;
-            chr_invert    = 0;
-            bank_register = '{default: 0};
-        } else if !stall && cpu_wen && cpu_addr[14:13] == 2'b00 {
-            if (!cpu_addr[0]) {
-                bank_select = cpu_wdata[2:0];
-                prg_mode    = cpu_wdata[6];
-                chr_invert  = cpu_wdata[7];
-            } else {
-                if (bank_select == 0 || bank_select == 1) {
-                    // 2 KiB CHR bankは偶数番号から始まるためbit 0を無視する。
-                    bank_register[bank_select] = cpu_wdata & 8'hFE;
-                } else {
-                    bank_register[bank_select] = cpu_wdata;
+            bank_select          = 0;
+            prg_mode             = 0;
+            chr_invert           = 0;
+            bank_register        = '{default: 0};
+            mirroring_horizontal = 0;
+        } else if !stall && cpu_wen {
+            case (cpu_addr[14:13]) {
+                2'b00: {
+                    if (!cpu_addr[0]) {
+                        bank_select = cpu_wdata[2:0];
+                        prg_mode    = cpu_wdata[6];
+                        chr_invert  = cpu_wdata[7];
+                    } else {
+                        if (bank_select == 0 || bank_select == 1) {
+                            // 2 KiB CHR bankは偶数番号から始まるためbit 0を無視する。
+                            bank_register[bank_select] = cpu_wdata & 8'hFE;
+                        } else {
+                            bank_register[bank_select] = cpu_wdata;
+                        }
+                    }
+                }
+                2'b01: {
+                    if (!cpu_addr[0]) {
+                        // `$A000`のbit 0で垂直・水平ミラーリングを切り替える。
+                        mirroring_horizontal = cpu_wdata[0];
+                    }
+                }
+                default: {
+                    // IRQとPRG RAM制御は後続の実装で追加する。
                 }
             }
         }

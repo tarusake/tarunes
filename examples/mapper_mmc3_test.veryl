@@ -3,24 +3,26 @@ module test_mapper_mmc3_bank_mapping {
     inst clk: $tb::clock_gen;
     inst rst: $tb::reset_gen ( clk );
 
-    var stall    : logic    ;
-    var cpu_addr : logic<15>;
-    var cpu_wdata: logic<8> ;
-    var cpu_wen  : logic    ;
-    var ppu_addr : logic<14>;
-    var prg_addr : logic<18>;
-    var chr_addr : logic<17>;
+    var stall               : logic    ;
+    var cpu_addr            : logic<15>;
+    var cpu_wdata           : logic<8> ;
+    var cpu_wen             : logic    ;
+    var ppu_addr            : logic<14>;
+    var prg_addr            : logic<18>;
+    var chr_addr            : logic<17>;
+    var mirroring_horizontal: logic    ;
 
     inst dut: mapper_mmc3 (
-        clk      : clk      ,
-        rst      : rst      ,
-        stall    : stall    ,
-        cpu_addr : cpu_addr ,
-        cpu_wdata: cpu_wdata,
-        cpu_wen  : cpu_wen  ,
-        ppu_addr : ppu_addr ,
-        prg_addr : prg_addr ,
-        chr_addr : chr_addr ,
+        clk                 : clk                 ,
+        rst                 : rst                 ,
+        stall               : stall               ,
+        cpu_addr            : cpu_addr            ,
+        cpu_wdata           : cpu_wdata           ,
+        cpu_wen             : cpu_wen             ,
+        ppu_addr            : ppu_addr            ,
+        prg_addr            : prg_addr            ,
+        chr_addr            : chr_addr            ,
+        mirroring_horizontal: mirroring_horizontal,
     );
 
     function write_mapper (
@@ -84,6 +86,13 @@ module test_mapper_mmc3_bank_mapping {
         $assert(chr_addr == 17'h03000);
         ppu_addr = 14'h1000;
         $assert(chr_addr == 17'h01000);
+
+        // `$A000`偶数書き込みのbit 0でnametable mirroringを切り替える。
+        $assert(!mirroring_horizontal);
+        write_mapper(15'h2000, 8'h01);
+        $assert(mirroring_horizontal);
+        write_mapper(15'h2000, 8'h00);
+        $assert(!mirroring_horizontal);
 
         $finish();
     }
