@@ -344,6 +344,9 @@ pub module ppu (
 
     var sprite_eval_line: logic<9>;
     assign sprite_eval_line = if (scanline == PRE_RENDER_SCANLINE) ? 0 : scanline + 1;
+    var sprite_eval_index: logic<6>;
+    // cycle 0で評価バッファを初期化し、cycle 1から64でOAMを順に評価する。
+    assign sprite_eval_index = cycle[5:0] - 1;
 
     var rendering_enabled: logic;
     assign rendering_enabled = reg_mask.show_background || reg_mask.show_sprites;
@@ -422,8 +425,8 @@ pub module ppu (
 
     // 走査線評価中に9個目のスプライトを見つけたサイクルだけ通知する。
     always_comb {
-        sprite_overflow_hit = rendering_enabled && visible && cycle <: 64 && sprite_eval_line <: 240
-            && eval_sprite_count >= 8 && sprite_on_line(sprite_eval_line, oam[cycle[5:0]].y, reg_ctrl.sprite_size);
+        sprite_overflow_hit = rendering_enabled && visible && cycle >= 1 && cycle <= 64 && sprite_eval_line <: 240
+            && eval_sprite_count >= 8 && sprite_on_line(sprite_eval_line, oam[sprite_eval_index].y, reg_ctrl.sprite_size);
     }
 
     // 背景とスプライトを評価し、VRAMとCHRから描画データを取得する。
@@ -509,8 +512,8 @@ pub module ppu (
                     eval_sprite_count   = 0;
                 }
 
-                if (rendering_enabled && cycle <: 64 && sprite_eval_line <: 240) {
-                    let oam_index      : logic<6> = cycle[5:0];
+                if (rendering_enabled && cycle >= 1 && cycle <= 64 && sprite_eval_line <: 240) {
+                    let oam_index      : logic<6> = sprite_eval_index;
                     let sprite_oam_y   : logic<8> = oam[oam_index].y;
                     let sprite_oam_attr: logic<8> = oam[oam_index].attr;
 

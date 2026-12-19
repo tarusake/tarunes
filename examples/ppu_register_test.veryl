@@ -5,6 +5,7 @@ module test_ppu_register_access {
 
     var frame_sync              : logic   ;
     var bg_fetch_test           : logic   ;
+    var sprite_hit_test         : logic   ;
     var scanline                : logic<9>;
     var cycle                   : logic<9>;
     var pixel_index             : logic<6>;
@@ -50,7 +51,13 @@ module test_ppu_register_access {
         if_reset {
             ppubus.rdata = 0;
         } else if ppubus.ren {
-            if (bg_fetch_test) {
+            if (sprite_hit_test) {
+                if (ppubus.addr[13]) {
+                    ppubus.rdata = 0;
+                } else {
+                    ppubus.rdata = if !ppubus.addr[3] && ppubus.addr[12] ? 8'hFF : 0;
+                }
+            } else if (bg_fetch_test) {
                 if (ppubus.addr[13]) {
                     ppubus.rdata = if ppubus.addr[9:6] == 15 ? 8'hAA : 8'h03;
                 } else {
@@ -101,6 +108,7 @@ module test_ppu_register_access {
     initial {
         frame_sync    = 0;
         bg_fetch_test = 0;
+        sprite_hit_test = 0;
         cpubus.addr   = 0;
         cpubus.ren    = 0;
         cpubus.wen    = 0;
@@ -281,6 +289,22 @@ module test_ppu_register_access {
         $assert(dut.bg_pattern_shift_high[7:0] == 8'h69);
         $assert(dut.bg_attr_shift_high[7:0] == 8'hFF);
         $assert(dut.bg_attr_shift_low[7:0] == 0);
+
+        // 連続する走査線で評価バッファの初期化後にスプライト0を選択する。
+        rst.assert();
+        bg_fetch_test = 0;
+        sprite_hit_test = 1;
+        write_register(3'h0, 8'h08);
+        write_register(3'h3, 8'h00);
+        write_register(3'h4, 8'h00);
+        write_register(3'h4, 8'h01);
+        write_register(3'h4, 8'h00);
+        write_register(3'h4, 8'h10);
+        write_register(3'h1, 8'h1E);
+        clk.next(2 * 341 + 16 - cycle);
+        $assert(dut.sprite_zero_pixel);
+        clk.next(341);
+        $assert(dut.sprite_zero_pixel);
 
         $finish();
     }
