@@ -166,6 +166,12 @@ run-fast: fast-build
 tangnano20k: veryl-build rom
 	ROM=$(ROM) $(GOWIN_SH) tarunes_TangNano20k/gowin_build.tcl
 
+# SDカードの初期化とLBA 0読み出しを実機で検証する。
+tangnano20k-sd-probe: veryl-build
+	$(GOWIN_SH) tarunes_TangNano20k/sd_probe/gowin_build.tcl
+
+.PHONY: tangnano20k-sd-probe
+
 # Veryl生成、ROM変換、Gowin合成・配置配線をまとめて実行する。
 tangprimer20k: veryl-build rom
 	ROM=$(ROM) $(GOWIN_SH) tarunes_TangPrimer20k/gowin_build.tcl

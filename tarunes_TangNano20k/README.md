@@ -64,3 +64,23 @@ The batch script adds these files automatically:
 - `tarunes_TangNano20k/src/gowin_rpll/gowin_pll_27_to_135.v`
 - `target/gowin_tmds_tx.sv`
 - `target/*.sv`
+
+## SDカード読み出しの実機テスト
+
+SDHC/SDXCカードを挿入し、リポジトリ直下で次のコマンドを実行する。
+
+```bash
+make tangnano20k-sd-probe
+openFPGALoader -b tangnano20k tarunes_TangNano20k/sd_probe/impl/pnr/sd_probe.fs
+```
+
+SDカードのLBA 0を読み出す専用のテスト回路で、ROMファイルは不要。FPGAのSRAMに
+書き込むため、電源を切るとテスト回路は消える。S1で再試行できる。
+
+- LED0: SDカード初期化完了
+- LED1: 512バイト読み出し完了
+- LED2: セクタ末尾の `55 AA` 署名が一致
+- LED3: 初期化または読み出しエラー
+
+LED2は一般的なMBR/FATブートセクタの署名だけを確認する。SDカードのデータは書き換えない。
+SDピンは[Sipeed公式のNano 20Kサンプル](https://github.com/sipeed/TangNano-20K-example/blob/main/nestang/src/nestang.cst)に合わせている。
