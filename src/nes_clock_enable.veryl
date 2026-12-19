@@ -1,0 +1,31 @@
+/// 27 MHzからPPU 5.4 MHz相当、CPU 1.8 MHz相当の動作許可を生成する。
+pub module nes_clock_enable (
+    clk        : input  clock,
+    rst        : input  reset,
+    frame_wait : input  logic,
+    memory_wait: input  logic,
+    ppu_due    : output logic,
+    cpu_due    : output logic,
+) {
+    var credit   : logic<8>;
+    var cpu_phase: logic<2>;
+
+    assign ppu_due = !frame_wait && credit >= 4;
+    assign cpu_due = ppu_due && cpu_phase == 2;
+
+    // 5クロックにつきPPUを1回進め、メモリ待ちで遅れた分は最大255クロックまで補う。
+    // CPUは実際に進んだPPUの3サイクルにつき1回進める。
+    always_ff {
+        if_reset {
+            credit    = 0;
+            cpu_phase = 0;
+        } else if frame_wait {
+            credit = 0;
+        } else if ppu_due && !memory_wait {
+            credit    = credit - 4;
+            cpu_phase = if cpu_phase == 2 ? 0 : cpu_phase + 1;
+        } else if credit != 255 {
+            credit = credit + 1;
+        }
+    }
+}

@@ -4,6 +4,7 @@ module test_mmc3_rom_cache {
     inst rst    : $tb::reset_gen ( clk );
     inst prg_bus: bus_if::<8, 18>;
     inst chr_bus: bus_if::<8, 17>;
+    var prg_step  : logic    ;
     var frame_wait: logic    ;
     var stall     : logic    ;
     var req_valid : logic    ;
@@ -19,6 +20,7 @@ module test_mmc3_rom_cache {
         clk       : clk       ,
         rst       : rst       ,
         frame_wait: frame_wait,
+        prg_step  : prg_step  ,
         stall     : stall     ,
         prg_bus   : prg_bus   ,
         chr_bus   : chr_bus   ,
@@ -68,6 +70,7 @@ module test_mmc3_rom_cache {
     }
 
     initial {
+        prg_step      = 1;
         frame_wait    = 0;
         prg_bus.addr  = 18'h3FFFC;
         chr_bus.addr  = 0;
@@ -99,8 +102,13 @@ module test_mmc3_rom_cache {
         prg_bus.addr = 18'h00100;
         clk.next(10);
         $assert(!stall && requests == 2 && prg_bus.rdata == 8'h44);
+        prg_step   = 0;
         frame_wait = 0;
+        // CPUの動作許可を待つ間にPRGを先読みし、前回の応答は保持する。
         clk.next(15);
+        $assert(!stall && prg_bus.rdata == 8'h44 && requests == 3);
+        prg_step = 1;
+        clk.next();
         $assert(!stall && prg_bus.rdata == 8'h99 && requests == 3);
 
         // 同一キャッシュインデックスのタグが異なるアクセスは再読み出しする。

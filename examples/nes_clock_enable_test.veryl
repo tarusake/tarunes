@@ -1,0 +1,57 @@
+#[test(test_nes_clock_enable)]
+module test_nes_clock_enable {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+    var frame_wait : logic    ;
+    var memory_wait: logic    ;
+    var ppu_due    : logic    ;
+    var cpu_due    : logic    ;
+    var ppu_steps  : logic<16>;
+    var cpu_steps  : logic<16>;
+
+    inst dut: nes_clock_enable (
+        clk        : clk        ,
+        rst        : rst        ,
+        frame_wait : frame_wait ,
+        memory_wait: memory_wait,
+        ppu_due    : ppu_due    ,
+        cpu_due    : cpu_due    ,
+    );
+
+    // メモリ待ちを除いて実際に進んだCPUとPPUのサイクル数を数える。
+    always_ff (clk, rst) {
+        if_reset {
+            ppu_steps = 0;
+            cpu_steps = 0;
+        } else if !memory_wait {
+            if ppu_due {
+                ppu_steps += 1;
+            }
+            if cpu_due {
+                cpu_steps += 1;
+            }
+        }
+    }
+
+    initial {
+        frame_wait  = 0;
+        memory_wait = 0;
+        rst.assert();
+        clk.next(30);
+        $assert(ppu_steps == 6 && cpu_steps == 2);
+        // 15クロック停止しても、余裕のある期間で遅れを取り戻す。
+        memory_wait = 1;
+        clk.next(15);
+        $assert(ppu_steps == 6 && cpu_steps == 2);
+        memory_wait = 0;
+        clk.next(15);
+        $assert(ppu_steps == 12 && cpu_steps == 4);
+        frame_wait = 1;
+        clk.next(30);
+        $assert(ppu_steps == 12 && cpu_steps == 4);
+        frame_wait = 0;
+        clk.next(15);
+        $assert(ppu_steps == 15 && cpu_steps == 5);
+        $finish();
+    }
+}

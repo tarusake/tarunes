@@ -2,17 +2,19 @@
 /// 各ROMに64ワードの直接マップキャッシュを持ち、miss時はコアを停止して補充する。
 /// iNESヘッダ16バイト、PRG 256 KiB、CHR 128 KiBのファイル配置を使用する。
 pub module mmc3_rom_cache (
-    clk       : input   clock                     ,
-    rst       : input   reset                     ,
-    frame_wait: input   logic                     ,
-    stall     : output  logic                     ,
-    prg_bus   : modport bus_if::<8, 18>::slave    ,
-    chr_bus   : modport bus_if::<8, 17>::slave    ,
-    req_valid : output  logic                     ,
-    req_ready : input   logic                     ,
-    req_addr  : output  logic                 <21>,
-    rsp_valid : input   logic                     ,
-    rsp_data  : input   logic                 <32>,
+    clk       : input   clock                         ,
+    rst       : input   reset                         ,
+    frame_wait: input   logic                         ,
+    prg_step  : input   logic                      = 1,
+    chr_step  : input   logic                      = 1,
+    stall     : output  logic                         ,
+    prg_bus   : modport bus_if::<8, 18>::slave        ,
+    chr_bus   : modport bus_if::<8, 17>::slave        ,
+    req_valid : output  logic                         ,
+    req_ready : input   logic                         ,
+    req_addr  : output  logic                 <21>    ,
+    rsp_valid : input   logic                         ,
+    rsp_data  : input   logic                 <32>    ,
 ) {
     var prg_valid  : logic<64>     ;
     var chr_valid  : logic<64>     ;
@@ -26,21 +28,23 @@ pub module mmc3_rom_cache (
     var chr_hit    : logic         ;
     var prg_miss   : logic         ;
     var chr_miss   : logic         ;
+    var select_prg : logic         ;
     var pending    : logic         ;
     var pending_prg: logic         ;
     var fill_index : logic<6>      ;
     var fill_tag   : logic<10>     ;
 
-    assign prg_index = prg_bus.addr[7:2];
-    assign chr_index = chr_bus.addr[7:2];
-    assign prg_hit   = prg_valid[prg_index] && prg_tags[prg_index] == prg_bus.addr[17:8];
-    assign chr_hit   = chr_valid[chr_index] && chr_tags[chr_index] == chr_bus.addr[16:8];
-    assign prg_miss  = prg_bus.ren && !prg_hit;
-    assign chr_miss  = chr_bus.ren && !chr_hit;
-    assign stall     = !frame_wait && (prg_miss || chr_miss);
-    assign req_valid = !frame_wait && !pending && (prg_miss || chr_miss);
+    assign prg_index  = prg_bus.addr[7:2];
+    assign chr_index  = chr_bus.addr[7:2];
+    assign prg_hit    = prg_valid[prg_index] && prg_tags[prg_index] == prg_bus.addr[17:8];
+    assign chr_hit    = chr_valid[chr_index] && chr_tags[chr_index] == chr_bus.addr[16:8];
+    assign prg_miss   = prg_bus.ren && !prg_hit;
+    assign chr_miss   = chr_bus.ren && !chr_hit;
+    assign stall      = !frame_wait && ((prg_step && prg_miss) || (chr_step && chr_miss));
+    assign select_prg = prg_miss && (prg_step || !chr_step || !chr_miss);
+    assign req_valid  = !frame_wait && !pending && (prg_miss || chr_miss);
     // 16バイトのiNESヘッダを飛ばし、CHRはPRG領域の後ろから読み出す。
-    assign req_addr = if prg_miss ? 21'd4 + prg_bus.addr[17:2] : 21'h10004 + chr_bus.addr[16:2];
+    assign req_addr = if select_prg ? 21'd4 + prg_bus.addr[17:2] : 21'h10004 + chr_bus.addr[16:2];
 
     // missしたワードの位置を記憶し、SDRAMの応答でキャッシュを更新する。
     always_ff {
@@ -54,9 +58,9 @@ pub module mmc3_rom_cache (
         } else {
             if (req_valid && req_ready) {
                 pending     = 1;
-                pending_prg = prg_miss;
-                fill_index  = if prg_miss ? prg_index : chr_index;
-                fill_tag    = if prg_miss ? prg_bus.addr[17:8] : {1'b0, chr_bus.addr[16:8]};
+                pending_prg = select_prg;
+                fill_index  = if select_prg ? prg_index : chr_index;
+                fill_tag    = if select_prg ? prg_bus.addr[17:8] : {1'b0, chr_bus.addr[16:8]};
             } else if (pending && rsp_valid) {
                 pending = 0;
                 if (pending_prg) {
@@ -90,10 +94,10 @@ pub module mmc3_rom_cache (
             prg_bus.rdata = 0;
             chr_bus.rdata = 0;
         } else if !frame_wait && !stall {
-            if (prg_bus.ren) {
+            if (prg_step && prg_bus.ren) {
                 prg_bus.rdata = select_byte(prg_words[prg_index], prg_bus.addr[1:0]);
             }
-            if (chr_bus.ren) {
+            if (chr_step && chr_bus.ren) {
                 chr_bus.rdata = select_byte(chr_words[chr_index], chr_bus.addr[1:0]);
             }
         }
