@@ -84,7 +84,8 @@ module tang_nano_20k_sd_top (
         else hdmi_de_d <= hdmi_de;
     end
 
-    tarunes_top #(.ENABLE_APU(1'b1), .MAPPER_MMC3(1'b1), .USE_EXTERNAL_ROM(1'b1), .NTSC_TIMING(1'b1)) core (
+    // CPUの内部ステート数が6502のバスサイクル数より多いため、2 PPUドットで1回進める。
+    tarunes_top #(.ENABLE_APU(1'b1), .MAPPER_MMC3(1'b1), .USE_EXTERNAL_ROM(1'b1), .NTSC_TIMING(1'b1), .CPU_STEP_DOTS(2)) core (
         .clk(clk27), .rst(core_rst_n), .frame_sync(hdmi_frame_start),
         .rom_req_valid(core_req_valid), .rom_req_ready(core_req_ready), .rom_req_addr(core_req_addr),
         .rom_rsp_valid(core_rsp_valid), .rom_rsp_data(core_rsp_data),

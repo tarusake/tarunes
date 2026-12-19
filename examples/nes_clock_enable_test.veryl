@@ -6,6 +6,8 @@ module test_nes_clock_enable {
     var memory_wait: logic    ;
     var ppu_due    : logic    ;
     var cpu_due    : logic    ;
+    var cpu2_due   : logic    ;
+    var cpu2_steps : logic<16>;
     var ppu_steps  : logic<16>;
     var cpu_steps  : logic<16>;
 
@@ -18,14 +20,29 @@ module test_nes_clock_enable {
         cpu_due    : cpu_due    ,
     );
 
+    inst dut_cpu2: nes_clock_enable #(
+        CPU_STEP_DOTS: 2,
+    ) (
+        clk        : clk        ,
+        rst        : rst        ,
+        frame_wait : frame_wait ,
+        memory_wait: memory_wait,
+        ppu_due    : _          ,
+        cpu_due    : cpu2_due   ,
+    );
+
     // メモリ待ちを除いて実際に進んだCPUとPPUのサイクル数を数える。
     always_ff (clk, rst) {
         if_reset {
-            ppu_steps = 0;
-            cpu_steps = 0;
+            ppu_steps  = 0;
+            cpu_steps  = 0;
+            cpu2_steps = 0;
         } else if !memory_wait {
             if ppu_due {
                 ppu_steps += 1;
+            }
+            if cpu2_due {
+                cpu2_steps += 1;
             }
             if cpu_due {
                 cpu_steps += 1;
@@ -38,20 +55,20 @@ module test_nes_clock_enable {
         memory_wait = 0;
         rst.assert();
         clk.next(30);
-        $assert(ppu_steps == 6 && cpu_steps == 2);
+        $assert(ppu_steps == 6 && cpu_steps == 2 && cpu2_steps == 3);
         // 15クロック停止しても、余裕のある期間で遅れを取り戻す。
         memory_wait = 1;
         clk.next(15);
-        $assert(ppu_steps == 6 && cpu_steps == 2);
+        $assert(ppu_steps == 6 && cpu_steps == 2 && cpu2_steps == 3);
         memory_wait = 0;
         clk.next(15);
-        $assert(ppu_steps == 12 && cpu_steps == 4);
+        $assert(ppu_steps == 12 && cpu_steps == 4 && cpu2_steps == 6);
         frame_wait = 1;
         clk.next(30);
-        $assert(ppu_steps == 12 && cpu_steps == 4);
+        $assert(ppu_steps == 12 && cpu_steps == 4 && cpu2_steps == 6);
         frame_wait = 0;
         clk.next(15);
-        $assert(ppu_steps == 15 && cpu_steps == 5);
+        $assert(ppu_steps == 15 && cpu_steps == 5 && cpu2_steps == 7);
         $finish();
     }
 }

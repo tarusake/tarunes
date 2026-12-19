@@ -33,6 +33,7 @@ pub module top #(
     param I2S_TEST_TONE   : bbool  = false,
     param USE_CARTRIDGE   : bbool  = false,
     param MAPPER_MMC3     : bbool  = false,
+    param CPU_STEP_DOTS   : u32    = 3    ,
     param NTSC_TIMING     : bbool  = false,
     param USE_EXTERNAL_ROM: bbool  = false,
 ) (
@@ -135,7 +136,9 @@ pub module top #(
     var crom_selected      : logic           ;
 
     if (NTSC_TIMING) :g_clock_enable {
-        inst clock_enable: nes_clock_enable (
+        inst clock_enable: nes_clock_enable #(
+            CPU_STEP_DOTS: CPU_STEP_DOTS,
+        ) (
             clk        : clk           ,
             rst        : rst           ,
             frame_wait : ppu_frame_wait,
