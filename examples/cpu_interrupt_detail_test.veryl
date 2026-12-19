@@ -3,7 +3,7 @@ module test_cpu_interrupt_details {
     inst clk: $tb::clock_gen;
     inst rst: $tb::reset_gen ( clk );
     var stall         : logic    ;
-    var nmi           : logic    ;
+    var nmi_n         : logic    ;
     var halt          : logic    ;
     var brk_phase     : logic    ;
     var debug_pc      : logic<16>;
@@ -21,7 +21,7 @@ module test_cpu_interrupt_details {
         clk           : clk           ,
         rst           : rst           ,
         stall         : stall         ,
-        nmi           : nmi           ,
+        nmi_n         : nmi_n         ,
         halt          : halt          ,
         debug_pc      : debug_pc      ,
         logic_analizer: logic_analizer,
@@ -129,22 +129,22 @@ module test_cpu_interrupt_details {
                     default: {}
                 }
             }
-            if (nmi && nmi_push_count != 0) {
+            if (!nmi_n && nmi_push_count != 0) {
                 early_push = 1;
             }
         }
     }
     initial {
         stall     = 0;
-        nmi       = 0;
+        nmi_n     = 1;
         halt      = 0;
         brk_phase = 0;
         rst.assert();
-        // LDA absoluteのオペランド取得中に1クロックだけNMIを入力する。
+        // LDA absoluteのオペランド取得中に1クロックだけNMIをLowにする。
         clk.next(6);
-        nmi = 1;
+        nmi_n = 0;
         clk.next(1);
-        nmi = 0;
+        nmi_n = 1;
         clk.next(50);
         $assert(!early_push);
         $assert(nmi_done);

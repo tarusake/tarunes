@@ -3,7 +3,7 @@ module test_cpu_interrupts {
     inst clk: $tb::clock_gen;
     inst rst: $tb::reset_gen ( clk );
     var stall         : logic    ;
-    var nmi           : logic    ;
+    var nmi_n         : logic    ;
     var halt          : logic    ;
     var brk_enable    : logic    ;
     var debug_pc      : logic<16>;
@@ -20,7 +20,7 @@ module test_cpu_interrupts {
         clk           : clk           ,
         rst           : rst           ,
         stall         : stall         ,
-        nmi           : nmi           ,
+        nmi_n         : nmi_n         ,
         halt          : halt          ,
         debug_pc      : debug_pc      ,
         logic_analizer: logic_analizer,
@@ -123,21 +123,21 @@ module test_cpu_interrupts {
     }
     initial {
         stall      = 0;
-        nmi        = 0;
+        nmi_n      = 1;
         halt       = 0;
         brk_enable = 0;
         rst.assert();
         clk.next(24);
-        nmi = 1;
+        nmi_n = 0;
         clk.next(1);
-        nmi = 0;
+        nmi_n = 1;
         clk.next(80);
         $assert(nmi_seen);
         $assert(nmi_status_ok);
         $assert(dut.reg_sp == 8'hFD);
         brk_enable = 1;
         clk.next(120);
-        $display("Interrupt summary: pc=%h sp=%h nmi=%b brk=%b", debug_pc, dut.reg_sp, nmi_seen, brk_seen);
+        $display("Interrupt summary: pc=%h sp=%h nmi_n=%b brk=%b", debug_pc, dut.reg_sp, nmi_seen, brk_seen);
         $assert(brk_seen);
         $assert(brk_status_ok);
         $assert(dut.reg_sp == 8'hFD);

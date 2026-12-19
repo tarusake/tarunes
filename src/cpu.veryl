@@ -22,13 +22,13 @@
 ///
 /// アドレス生成と命令実行は分離されている。オペランド処理ステートで
 /// `eff_addr`を構築し、`EXEC`でALU演算、レジスタ操作、分岐、ロード、
-/// ストアを実行する。NMIパルスは`nmi_pending`にラッチし、命令境界に
-/// 到達するまで保持する。
+/// ストアを実行する。active-lowのNMI入力の立ち下がりを`nmi_pending`に
+/// ラッチし、命令境界に到達するまで保持する。
 pub module cpu (
     clk           : input   clock                      ,
     rst           : input   reset                      ,
     stall         : input   logic                      ,
-    nmi           : input   logic                      ,
+    nmi_n         : input   logic                      ,
     halt          : input   logic                      ,
     debug_pc      : output  logic                  <16>,
     logic_analizer: output  logic                  <16>,
@@ -53,7 +53,7 @@ pub module cpu (
     var interrupt_vector: logic      <16>;
     var interrupt_status: logic      <8> ;
     var inst_len        : logic      <16>;
-    var nmi_d           : logic          ;
+    var nmi_n_d         : logic          ;
     var nmi_pending     : logic          ;
     var decoded_inst    : inst_t         ;
     var addr_mode       : addr_mode_t    ;
@@ -488,14 +488,14 @@ pub module cpu (
             interrupt_vector = 0;
             interrupt_status = 0;
             inst_len         = 0;
-            nmi_d            = 0;
+            nmi_n_d          = 1;
             nmi_pending      = 0;
             decoded_inst     = inst_t::INVALID;
             addr_mode        = addr_mode_t::IMPLIED;
         } else {
-            // NMIは1clkパルスなので立ち上がりを検出して命令境界まで保持する
-            nmi_pending = nmi_pending || (nmi && !nmi_d);
-            nmi_d       = nmi;
+            // active-lowのNMI入力の立ち下がりを検出して命令境界まで保持する。
+            nmi_pending = nmi_pending || (nmi_n_d && !nmi_n);
+            nmi_n_d     = nmi_n;
 
             if (!stall && !halt) {
                 case state {
