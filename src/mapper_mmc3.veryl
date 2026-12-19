@@ -10,7 +10,6 @@ pub module mapper_mmc3 (
     cpu_wdata           : input  logic<8> ,
     cpu_wen             : input  logic    ,
     ppu_addr            : input  logic<14>,
-    irq_clock           : input  logic    ,
     prg_addr            : output logic<18>,
     chr_addr            : output logic<17>,
     mirroring_horizontal: output logic    ,
@@ -26,6 +25,24 @@ pub module mapper_mmc3 (
     var irq_counter  : logic<8>    ;
     var irq_reload   : logic       ;
     var irq_enabled  : logic       ;
+    var a12_low_count: logic<4>    ;
+    var irq_clock    : logic       ;
+
+    // A12が十分長くLowだった後の立ち上がりだけを通知する。
+    assign irq_clock = ppu_addr[12] && a12_low_count == 8;
+
+    // PPUクロック単位でA12のLow期間を計測する。
+    always_ff {
+        if_reset {
+            a12_low_count = 0;
+        } else if !stall {
+            if (ppu_addr[12]) {
+                a12_low_count = 0;
+            } else if (a12_low_count <: 8) {
+                a12_low_count += 1;
+            }
+        }
+    }
 
     // CPU書き込みでbank選択、bank番号、nametable mirroringを更新する。
     always_ff {
