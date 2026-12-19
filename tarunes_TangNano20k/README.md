@@ -103,3 +103,22 @@ openFPGALoader -b tangnano20k tarunes_TangNano20k/sd_file_probe/impl/pnr/sd_file
 
 LED0～3の点灯で成功、LED4が点灯すると失敗。S1で再実行できる。
 このテスト回路はROMデータを読み出すだけで、SDRAMへの格納は行わない。
+
+## SDカードからSDRAMへのROM転送テスト
+
+同じSDカードの `mario3.nes` をSDRAMに格納し、全バイトを読み戻してCRC32を比較する。
+
+```bash
+make tangnano20k-sd-sdram-probe
+openFPGALoader -b tangnano20k tarunes_TangNano20k/sd_sdram_probe/impl/pnr/sd_sdram_probe.fs
+```
+
+- LED0: SDカード初期化完了
+- LED1: ファイル発見
+- LED2: SDRAM初期化完了
+- LED3: ROM全バイト転送完了
+- LED4: SDRAM読み戻しCRC32一致
+- LED5: エラー
+
+LED0～4が点灯し、LED5が消灯していれば転送と検証に成功。S1で再実行できる。
+この回路ではiNESヘッダを含むファイル全体をSDRAMのアドレス0から格納する。
