@@ -308,13 +308,14 @@ pub module top #(
     );
 
     inst ubus_ppu: bus_ppu (
-        clk          : clk          ,
-        rst          : rst          ,
-        stall        : core_stall   ,
-        crom_selected: crom_selected,
-        ppubus       : ppubus       ,
-        crombus      : crombus      ,
-        vrambus      : vrambus      ,
+        clk                 : clk          ,
+        rst                 : rst          ,
+        stall               : core_stall   ,
+        mirroring_horizontal: 0            ,
+        crom_selected       : crom_selected,
+        ppubus              : ppubus       ,
+        crombus             : crombus      ,
+        vrambus             : vrambus      ,
     );
 
     inst vram: memory::<8, 11> (

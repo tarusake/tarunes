@@ -4,30 +4,33 @@ module test_bus_ppu_decode {
     inst clk: $tb::clock_gen;
     inst rst: $tb::reset_gen ( clk );
 
-    var stall: logic;
+    var stall               : logic;
+    var mirroring_horizontal: logic;
 
     inst ppubus : bus_if::<8, 14>;
     inst crombus: bus_if::<8, 13>;
     inst vrambus: bus_if::<8, 11>;
 
     inst dut: bus_ppu (
-        clk          : clk          ,
-        rst          : rst          ,
-        stall        : stall        ,
-        crom_selected: crom_selected,
-        ppubus       : ppubus       ,
-        crombus      : crombus      ,
-        vrambus      : vrambus      ,
+        clk                 : clk                 ,
+        rst                 : rst                 ,
+        stall               : stall               ,
+        mirroring_horizontal: mirroring_horizontal,
+        crom_selected       : crom_selected       ,
+        ppubus              : ppubus              ,
+        crombus             : crombus             ,
+        vrambus             : vrambus             ,
     );
 
     initial {
-        stall         = 0;
-        ppubus.addr   = 0;
-        ppubus.ren    = 1;
-        ppubus.wen    = 0;
-        ppubus.wdata  = 0;
-        crombus.rdata = 8'hC1;
-        vrambus.rdata = 8'hD2;
+        stall                = 0;
+        mirroring_horizontal = 0;
+        ppubus.addr          = 0;
+        ppubus.ren           = 1;
+        ppubus.wen           = 0;
+        ppubus.wdata         = 0;
+        crombus.rdata        = 8'hC1;
+        vrambus.rdata        = 8'hD2;
 
         rst.assert();
 
@@ -52,6 +55,35 @@ module test_bus_ppu_decode {
         clk.next();
         $assert(vrambus.addr == 11'h6FF);
         $assert(ppubus.rdata == 8'hD2);
+
+        // 垂直ミラーでは$2000/$2800と$2400/$2C00を同じ領域へ割り当てる。
+        ppubus.addr = 14'h2000;
+        clk.next();
+        $assert(vrambus.addr == 11'h000);
+        ppubus.addr = 14'h2400;
+        clk.next();
+        $assert(vrambus.addr == 11'h400);
+        ppubus.addr = 14'h2800;
+        clk.next();
+        $assert(vrambus.addr == 11'h000);
+        ppubus.addr = 14'h2C00;
+        clk.next();
+        $assert(vrambus.addr == 11'h400);
+
+        // 水平ミラーでは$2000/$2400と$2800/$2C00を同じ領域へ割り当てる。
+        mirroring_horizontal = 1;
+        ppubus.addr          = 14'h2000;
+        clk.next();
+        $assert(vrambus.addr == 11'h000);
+        ppubus.addr = 14'h2400;
+        clk.next();
+        $assert(vrambus.addr == 11'h000);
+        ppubus.addr = 14'h2800;
+        clk.next();
+        $assert(vrambus.addr == 11'h400);
+        ppubus.addr = 14'h2C00;
+        clk.next();
+        $assert(vrambus.addr == 11'h400);
 
         // Palette space is handled by the PPU itself, not external VRAM.
         ppubus.addr = 14'h3F00;
