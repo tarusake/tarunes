@@ -7,7 +7,8 @@ set_device -name GW2AR-18C GW2AR-LV18QN88C8/I7
 foreach name {sd_spi fat32_reader rom_sdram_loader sdram_controller} {
     add_file [file join $repo_root target ${name}.sv]
 }
-add_file [file join $script_dir ../src/nano20k_sdram_clock.sv]
+add_file [file join $script_dir ../src/gowin_rpll/gowin_pll_27_to_135.v]
+add_file [file join $script_dir ../src/nano20k_shared_clock.sv]
 add_file [file join $script_dir sd_sdram_probe_top.sv]
 add_file [file join $script_dir ../sd_probe/sd_probe.cst]
 add_file [file join $script_dir ../src/tang_nano_20k.sdc]

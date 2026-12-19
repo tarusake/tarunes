@@ -8,7 +8,7 @@ set_device -name GW2AR-18C GW2AR-LV18QN88C8/I7
 foreach path [lsort [glob [file join $repo_root target *.sv]]] {
     add_file $path
 }
-foreach name {gowin_rpll/gowin_pll_27_to_135.v gowin_tmds_output.sv nano20k_sdram_clock.sv nano20k_sd_rom.sv tang_nano_20k_sd_top.sv tang_nano_20k_sd.cst tang_nano_20k.sdc} {
+foreach name {gowin_rpll/gowin_pll_27_to_135.v gowin_tmds_output.sv nano20k_shared_clock.sv nano20k_sd_rom.sv tang_nano_20k_sd_top.sv tang_nano_20k_sd.cst tang_nano_20k.sdc} {
     add_file [file join $source_dir $name]
 }
 set_option -top_module tang_nano_20k_sd_top

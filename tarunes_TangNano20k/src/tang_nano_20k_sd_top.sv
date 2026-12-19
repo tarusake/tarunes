@@ -15,17 +15,14 @@ module tang_nano_20k_sd_top (
     output wire [3:0] O_sdram_dqm,
     inout wire [31:0] IO_sdram_dq
 );
-    wire clk27, clk135, video_lock, ram_clk, ram_lock;
-    gowin_pll_27_to_135 hdmi_pll (.clkin(I_clk), .clkout(clk135), .lock(video_lock));
-    CLKDIV pixel_clock_divider (.RESETN(video_lock && !I_rst), .HCLKIN(clk135), .CLKOUT(clk27), .CALIB(1'b1));
-    defparam pixel_clock_divider.DIV_MODE = "5";
-    defparam pixel_clock_divider.GSREN = "false";
-
-    nano20k_sdram_clock ram_clocks (.clk_in(I_clk), .clk(ram_clk), .clk_sdram(O_sdram_clk), .lock(ram_lock));
+    wire clk27, clk135, video_lock;
+    nano20k_shared_clock clocks (
+        .clk_in(I_clk), .clk27(clk27), .clk135(clk135), .clk_sdram(O_sdram_clk), .lock(video_lock)
+    );
     assign O_sdram_cke = 1'b1;
     assign O_sdram_cs_n = 1'b0;
 
-    wire system_reset_n = !I_rst && video_lock && ram_lock;
+    wire system_reset_n = !I_rst && video_lock;
     logic [1:0] ram_reset_sync = 0;
     logic [1:0] core_reset_sync = 0;
     wire ram_rst_n = ram_reset_sync[1];
@@ -33,38 +30,26 @@ module tang_nano_20k_sd_top (
     wire boot_ready, sd_initialized, file_found, ram_ready, loaded, boot_error;
 
     // ROMの検証完了までNESコアのリセットを維持する。
-    always_ff @(posedge ram_clk) begin
+    always_ff @(posedge clk27 or negedge system_reset_n) begin
         if (!system_reset_n) ram_reset_sync <= 0;
         else ram_reset_sync <= {ram_reset_sync[0], 1'b1};
     end
-    always_ff @(posedge clk27) begin
+    always_ff @(posedge clk27 or negedge system_reset_n) begin
         if (!system_reset_n) core_reset_sync <= 0;
         else core_reset_sync <= {core_reset_sync[0], boot_ready};
     end
 
-    wire ram_req_valid, ram_req_ready, ram_rsp_valid;
-    wire [20:0] ram_req_addr;
-    wire [31:0] ram_rsp_data;
-    nano20k_sd_rom rom (
-        .clk(ram_clk), .rst_n(ram_rst_n), .sd_dat0(sd_dat0), .sd_clk(sd_clk), .sd_cmd(sd_cmd),
-        .sd_dat1(sd_dat1), .sd_dat2(sd_dat2), .sd_dat3(sd_dat3),
-        .sdram_ras_n(O_sdram_ras_n), .sdram_cas_n(O_sdram_cas_n), .sdram_wen_n(O_sdram_wen_n),
-        .sdram_addr(O_sdram_addr), .sdram_ba(O_sdram_ba), .sdram_dqm(O_sdram_dqm), .sdram_dq(IO_sdram_dq),
-        .rom_req_valid(ram_req_valid), .rom_req_ready(ram_req_ready), .rom_req_addr(ram_req_addr),
-        .rom_rsp_valid(ram_rsp_valid), .rom_rsp_data(ram_rsp_data), .sd_initialized(sd_initialized),
-        .file_found(file_found), .ram_ready(ram_ready), .loaded(loaded), .boot_ready(boot_ready), .error(boot_error)
-    );
-
     wire core_req_valid, core_req_ready, core_rsp_valid;
     wire [20:0] core_req_addr;
     wire [31:0] core_rsp_data;
-    tarunes_rom_read_cdc bridge (
-        .core_clk(clk27), .core_rst(core_rst_n), .core_req_valid(core_req_valid),
-        .core_req_ready(core_req_ready), .core_req_addr(core_req_addr),
-        .core_rsp_valid(core_rsp_valid), .core_rsp_data(core_rsp_data),
-        .ram_clk(ram_clk), .ram_rst(ram_rst_n), .ram_req_valid(ram_req_valid),
-        .ram_req_ready(ram_req_ready), .ram_req_addr(ram_req_addr),
-        .ram_rsp_valid(ram_rsp_valid), .ram_rsp_data(ram_rsp_data)
+    nano20k_sd_rom rom (
+        .clk(clk27), .rst_n(ram_rst_n), .sd_dat0(sd_dat0), .sd_clk(sd_clk), .sd_cmd(sd_cmd),
+        .sd_dat1(sd_dat1), .sd_dat2(sd_dat2), .sd_dat3(sd_dat3),
+        .sdram_ras_n(O_sdram_ras_n), .sdram_cas_n(O_sdram_cas_n), .sdram_wen_n(O_sdram_wen_n),
+        .sdram_addr(O_sdram_addr), .sdram_ba(O_sdram_ba), .sdram_dqm(O_sdram_dqm), .sdram_dq(IO_sdram_dq),
+        .rom_req_valid(core_req_valid && core_rst_n), .rom_req_ready(core_req_ready), .rom_req_addr(core_req_addr),
+        .rom_rsp_valid(core_rsp_valid), .rom_rsp_data(core_rsp_data), .sd_initialized(sd_initialized),
+        .file_found(file_found), .ram_ready(ram_ready), .loaded(loaded), .boot_ready(boot_ready), .error(boot_error)
     );
 
     wire sfc_latch, sfc_clk;

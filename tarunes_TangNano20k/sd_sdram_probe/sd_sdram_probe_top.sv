@@ -24,8 +24,8 @@ module sd_sdram_probe_top (
     inout  wire [31:0] IO_sdram_dq
 );
     wire clk, pll_lock;
-    nano20k_sdram_clock clocks (
-        .clk_in(I_clk), .clk(clk), .clk_sdram(O_sdram_clk), .lock(pll_lock)
+    nano20k_shared_clock clocks (
+        .clk_in(I_clk), .clk27(clk), .clk135(), .clk_sdram(O_sdram_clk), .lock(pll_lock)
     );
     logic [1:0] rst_n_sync = 2'b00;
     wire rst_n = rst_n_sync[1];
