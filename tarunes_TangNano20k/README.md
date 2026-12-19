@@ -122,3 +122,17 @@ openFPGALoader -b tangnano20k tarunes_TangNano20k/sd_sdram_probe/impl/pnr/sd_sdr
 
 LED0～4が点灯し、LED5が消灯していれば転送と検証に成功。S1で再実行できる。
 この回路ではiNESヘッダを含むファイル全体をSDRAMのアドレス0から格納する。
+
+## SDカードからMario 3を起動する
+
+FAT32のSDHC/SDXCカードのルートに `mario3.nes` を配置する。
+対応するROMはiNES 1.0、Mapper 4、PRG 256 KiB、CHR 128 KiB、trainerなし。
+
+```bash
+make tangnano20k-sd
+openFPGALoader -b tangnano20k tarunes_TangNano20k/sd_nes/impl/pnr/tarunes_tangnano20k_sd.fs
+```
+
+LEDの表示はSDRAM転送テストと同様で、LED4の点灯後にNESコアが起動する。
+HDMIへ接続してタイトル画面を確認する。S1でROMの再ロード、S2でStart入力を行う。
+SDカードは読み出し専用で使用する。方向キーやA/Bボタンの外部接続は未実装。

@@ -184,6 +184,12 @@ tangnano20k-sd-sdram-probe: veryl-build
 
 .PHONY: tangnano20k-sd-sdram-probe
 
+# SDカード上のMMC3 ROMからNESコアを起動する。
+tangnano20k-sd: veryl-build
+	$(GOWIN_SH) tarunes_TangNano20k/sd_nes/gowin_build.tcl
+
+.PHONY: tangnano20k-sd
+
 # Veryl生成、ROM変換、Gowin合成・配置配線をまとめて実行する。
 tangprimer20k: veryl-build rom
 	ROM=$(ROM) $(GOWIN_SH) tarunes_TangPrimer20k/gowin_build.tcl
