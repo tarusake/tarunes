@@ -8,9 +8,11 @@ module test_mapper_mmc3_bank_mapping {
     var cpu_wdata           : logic<8> ;
     var cpu_wen             : logic    ;
     var ppu_addr            : logic<14>;
+    var irq_clock           : logic    ;
     var prg_addr            : logic<18>;
     var chr_addr            : logic<17>;
     var mirroring_horizontal: logic    ;
+    var irq                 : logic    ;
 
     inst dut: mapper_mmc3 (
         clk                 : clk                 ,
@@ -20,9 +22,11 @@ module test_mapper_mmc3_bank_mapping {
         cpu_wdata           : cpu_wdata           ,
         cpu_wen             : cpu_wen             ,
         ppu_addr            : ppu_addr            ,
+        irq_clock           : irq_clock           ,
         prg_addr            : prg_addr            ,
         chr_addr            : chr_addr            ,
         mirroring_horizontal: mirroring_horizontal,
+        irq                 : irq                 ,
     );
 
     function write_mapper (
@@ -37,12 +41,20 @@ module test_mapper_mmc3_bank_mapping {
         clk.next();
     }
 
+    function clock_irq () {
+        irq_clock = 1;
+        clk.next();
+        irq_clock = 0;
+        clk.next();
+    }
+
     initial {
         stall     = 0;
         cpu_addr  = 0;
         cpu_wdata = 0;
         cpu_wen   = 0;
         ppu_addr  = 0;
+        irq_clock = 0;
         rst.assert();
 
         // reset直後は末尾2bankを`$C000-$FFFF`へ固定する。
@@ -93,6 +105,31 @@ module test_mapper_mmc3_bank_mapping {
         $assert(mirroring_horizontal);
         write_mapper(15'h2000, 8'h00);
         $assert(!mirroring_horizontal);
+
+        // IRQ latch=2をreloadし、3回目のカウントでIRQを立てる。
+        write_mapper(15'h4000, 8'h02);
+        write_mapper(15'h4001, 8'h00);
+        write_mapper(15'h6001, 8'h00);
+        clock_irq();
+        $assert(!irq);
+        clock_irq();
+        $assert(!irq);
+        clock_irq();
+        $assert(irq);
+
+        // `$E000`でIRQを解除・禁止し、`$E001`で再び許可する。
+        write_mapper(15'h6000, 8'h00);
+        $assert(!irq);
+        clock_irq();
+        clock_irq();
+        clock_irq();
+        $assert(!irq);
+        write_mapper(15'h6001, 8'h00);
+        write_mapper(15'h4001, 8'h00);
+        clock_irq();
+        clock_irq();
+        clock_irq();
+        $assert(irq);
 
         $finish();
     }

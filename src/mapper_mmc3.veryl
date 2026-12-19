@@ -10,9 +10,11 @@ pub module mapper_mmc3 (
     cpu_wdata           : input  logic<8> ,
     cpu_wen             : input  logic    ,
     ppu_addr            : input  logic<14>,
+    irq_clock           : input  logic    ,
     prg_addr            : output logic<18>,
     chr_addr            : output logic<17>,
     mirroring_horizontal: output logic    ,
+    irq                 : output logic    ,
 ) {
     var bank_select  : logic<3>    ;
     var prg_mode     : logic       ;
@@ -20,6 +22,10 @@ pub module mapper_mmc3 (
     var bank_register: logic<8> [8];
     var prg_bank     : logic<5>    ;
     var chr_bank     : logic<7>    ;
+    var irq_latch    : logic<8>    ;
+    var irq_counter  : logic<8>    ;
+    var irq_reload   : logic       ;
+    var irq_enabled  : logic       ;
 
     // CPU書き込みでbank選択、bank番号、nametable mirroringを更新する。
     always_ff {
@@ -52,7 +58,46 @@ pub module mapper_mmc3 (
                     }
                 }
                 default: {
-                    // IRQとPRG RAM制御は後続の実装で追加する。
+                    // IRQとPRG RAM制御はそれぞれ独立した順序回路で扱う。
+                }
+            }
+        }
+    }
+
+    // IRQレジスタを更新し、PPUからのカウント要求ごとにカウンタを進める。
+    always_ff {
+        if_reset {
+            irq_latch   = 0;
+            irq_counter = 0;
+            irq_reload  = 0;
+            irq_enabled = 0;
+            irq         = 0;
+        } else if !stall {
+            if (cpu_wen && cpu_addr[14:13] == 2'b10) {
+                if (!cpu_addr[0]) {
+                    irq_latch = cpu_wdata;
+                } else {
+                    irq_reload = 1;
+                }
+            } else if (cpu_wen && cpu_addr[14:13] == 2'b11) {
+                if (!cpu_addr[0]) {
+                    irq_enabled = 0;
+                    irq         = 0;
+                } else {
+                    irq_enabled = 1;
+                }
+            } else if (irq_clock) {
+                if (irq_reload || irq_counter == 0) {
+                    irq_counter = irq_latch;
+                    irq_reload  = 0;
+                    if (irq_latch == 0 && irq_enabled) {
+                        irq = 1;
+                    }
+                } else {
+                    irq_counter -= 1;
+                    if (irq_counter == 1 && irq_enabled) {
+                        irq = 1;
+                    }
                 }
             }
         }
