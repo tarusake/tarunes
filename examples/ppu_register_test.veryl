@@ -1,0 +1,208 @@
+#[test(test_ppu_register_access)]
+module test_ppu_register_access {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    var frame_sync              : logic   ;
+    var scanline                : logic<9>;
+    var cycle                   : logic<9>;
+    var pixel_index             : logic<6>;
+    var nmi_n                   : logic   ;
+    var frame_wait              : logic   ;
+    var debug_palette0          : logic<8>;
+    var debug_palette1          : logic<8>;
+    var debug_palette2          : logic<8>;
+    var debug_palette3          : logic<8>;
+    var debug_bg_palette_addr   : logic<5>;
+    var debug_bg_palette_data   : logic<8>;
+    var debug_palette_write     : logic   ;
+    var debug_palette_write_addr: logic<5>;
+    var debug_palette_write_data: logic<8>;
+
+    inst cpubus: bus_if::<8, 3>;
+    inst ppubus: bus_if::<8, 14>;
+
+    inst dut: ppu (
+        clk                     : clk                     ,
+        rst                     : rst                     ,
+        frame_sync              : frame_sync              ,
+        cpubus                  : cpubus                  ,
+        ppubus                  : ppubus                  ,
+        scanline                : scanline                ,
+        cycle                   : cycle                   ,
+        pixel_index             : pixel_index             ,
+        nmi_n                   : nmi_n                   ,
+        frame_wait              : frame_wait              ,
+        debug_palette0          : debug_palette0          ,
+        debug_palette1          : debug_palette1          ,
+        debug_palette2          : debug_palette2          ,
+        debug_palette3          : debug_palette3          ,
+        debug_bg_palette_addr   : debug_bg_palette_addr   ,
+        debug_bg_palette_data   : debug_bg_palette_data   ,
+        debug_palette_write     : debug_palette_write     ,
+        debug_palette_write_addr: debug_palette_write_addr,
+        debug_palette_write_data: debug_palette_write_data,
+    );
+
+    // トップ階層のPPUバスと同じ同期CHR/VRAM応答を再現する。
+    always_ff (clk, rst) {
+        if_reset {
+            ppubus.rdata = 0;
+        } else if ppubus.ren {
+            case ppubus.addr {
+                14'h2F00: ppubus.rdata = 8'hA5;
+                14'h2000: ppubus.rdata = 8'h5A;
+                default : ppubus.rdata = 0;
+            }
+        }
+    }
+
+    function write_register (
+        addr: input logic<3>,
+        data: input logic<8>,
+    ) {
+        cpubus.addr  = addr;
+        cpubus.wdata = data;
+        cpubus.wen   = 1;
+        clk.next();
+        cpubus.wen = 0;
+        clk.next();
+    }
+
+    function set_ppu_address (
+        addr: input logic<14>,
+    ) {
+        write_register(3'h6, {2'b00, addr[13:8]});
+        write_register(3'h6, addr[7:0]);
+    }
+
+    function read_ppudata (
+        expected: input logic<8>,
+    ) {
+        cpubus.addr = 3'h7;
+        cpubus.ren  = 1;
+        clk.next();
+        $assert(cpubus.rdata == expected, "PPUDATA actual=%h expected=%h", cpubus.rdata, expected);
+        cpubus.ren = 0;
+        clk.next();
+    }
+
+    initial {
+        frame_sync   = 0;
+        cpubus.addr  = 0;
+        cpubus.ren   = 0;
+        cpubus.wen   = 0;
+        cpubus.wdata = 0;
+
+        rst.assert();
+
+        // PPUCTRLのネームテーブル選択はtへ反映される。
+        write_register(3'h0, 8'h03);
+        $assert(dut.reg_t[11:10] == 2'b11);
+
+        // PPUSCROLLの1回目はcoarse Xとfine X、2回目はcoarse Yとfine Yを設定する。
+        write_register(3'h5, 8'h2D);
+        $assert(dut.reg_t[4:0] == 5'd5);
+        $assert(dut.fine_x_scroll == 3'd5);
+        $assert(dut.reg_w);
+        write_register(3'h5, 8'h9A);
+        $assert(dut.reg_t[9:5] == 5'd19);
+        $assert(dut.reg_t[14:12] == 3'd2);
+        $assert(!dut.reg_w);
+
+        // PPUSTATUSを読むとPPUSCROLL/PPUADDR共通の書き込みラッチが戻る。
+        write_register(3'h5, 8'h18);
+        $assert(dut.reg_w);
+        cpubus.addr = 3'h2;
+        cpubus.ren  = 1;
+        clk.next();
+        $assert(cpubus.rdata[4:0] == 5'h18);
+        cpubus.ren = 0;
+        clk.next();
+        $assert(!dut.reg_w);
+
+        // PPUCTRL.2が1のときPPUDATAアクセス後のvは32進む。
+        write_register(3'h0, 8'h04);
+        set_ppu_address(14'h2000);
+        write_register(3'h7, 8'h55);
+        $assert(dut.reg_v[13:0] == 14'h2020);
+
+        // OAM属性の未実装bit 2～4は0になり、OAMADDRは$FFから$00へwrapする。
+        write_register(3'h3, 8'hFE);
+        write_register(3'h4, 8'hFF);
+        $assert(dut.oam[6'd63].attr == 8'hE3);
+        write_register(3'h4, 8'h7C);
+        $assert(dut.oam[6'd63].x == 8'h7C);
+        $assert(dut.reg_oam_addr == 0);
+
+        // $3F10は$3F00の共通背景色エントリへミラーされる。
+        write_register(3'h0, 8'h00);
+        set_ppu_address(14'h3F10);
+        write_register(3'h7, 8'h2A);
+        set_ppu_address(14'h3F00);
+        read_ppudata(8'h2A);
+
+        // PPUMASK.0は最終palette indexをグレースケール用の輝度成分へ制限する。
+        write_register(3'h1, 8'h00);
+        $assert(pixel_index == 6'h2A);
+        write_register(3'h1, 8'h01);
+        $assert(pixel_index == 6'h20);
+
+        // palette readの上位2bitは内部I/O bus、下位6bitはグレースケール設定後の値となる。
+        set_ppu_address(14'h3F00);
+        write_register(3'h1, 8'hC0);
+        read_ppudata(8'hEA);
+        set_ppu_address(14'h3F00);
+        write_register(3'h1, 8'hC1);
+        read_ppudata(8'hE0);
+
+        // パレット読み出しは即座に値を返す一方、PPUDATAのread bufferには
+        // 対応する$2Fxxのネームテーブル値を取り込む。
+        clk.next(2);
+        set_ppu_address(14'h2000);
+        read_ppudata(8'hA5);
+
+        // 次の非パレット読み出しでは、直前に外部バスから取得した値を返す。
+        clk.next(2);
+        set_ppu_address(14'h2000);
+        read_ppudata(8'h5A);
+
+        // 未使用スプライトを画面外へ移してから、走査線1に9個だけ置く。
+        for i in 0..64 {
+            write_register(3'h3, i * 4);
+            write_register(3'h4, 8'hFF);
+        }
+        for i in 0..9 {
+            write_register(3'h3, i * 4);
+            write_register(3'h4, 8'h00);
+        }
+        // 8x16・上下反転のsprite 0には、bank 1のtile $02/$03を使わせる。
+        write_register(3'h0, 8'h20);
+        write_register(3'h3, 8'h01);
+        write_register(3'h4, 8'h03);
+        write_register(3'h3, 8'h02);
+        write_register(3'h4, 8'h80);
+
+        // プリレンダー走査線で古いoverflowをクリアし、次フレームで再評価する。
+        clk.next(260 * 341);
+        $assert(!dut.reg_status.sprite_overflow);
+        clk.next(341);
+        frame_sync = 1;
+        clk.next();
+        frame_sync = 0;
+        clk.next(16);
+        $assert(!dut.reg_status.sprite_overflow);
+
+        // 描画を有効にすると、次の走査線評価でoverflowと8x16の行番号が更新される。
+        write_register(3'h1, 8'h10);
+        clk.next(341);
+        $assert(dut.reg_status.sprite_overflow);
+        $assert(dut.eval_sprite_row[0] == 4'd14);
+
+        // 8x16の下半分は奇数tile側となり、tile番号bit 0で選んだbank 1を参照する。
+        clk.next(240);
+        $assert(dut.ppu_addr_render == 14'h1036);
+
+        $finish();
+    }
+}

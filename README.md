@@ -248,7 +248,7 @@ For CHR RAM cartridges, no `*_chr.hex` file is generated because the ROM does no
 
 CPU-side VRAM and Palette RAM access is done through `$2006` / `$2007` style registers. Sprites are written into internal OAM through `$2003` / `$2004` style registers, then combined with background pixels in the PPU rendering path. The rendering path reads CHR ROM and VRAM, then the top-level module produces both the internal palette index and HDMI RGB output.
 
-The current sprite implementation supports 8x8 mode, transparent pixels, sprite palettes, horizontal and vertical flipping, background priority, and sprite zero hit. `$4014` OAM DMA supports WRAM (`$0000-$1FFF`) as the transfer source, but the exact 513/514-cycle timing difference is not implemented. 8x16 sprites and sprite overflow are not implemented yet.
+The current sprite implementation supports 8x8 and 8x16 modes, transparent pixels, sprite palettes, horizontal and vertical flipping, background priority, sprite zero hit, and basic sprite overflow detection. `$4014` OAM DMA supports WRAM (`$0000-$1FFF`) as the transfer source, but the exact 513/514-cycle timing difference is not implemented. The original PPU's sprite-overflow hardware bug is not implemented yet.
 
 ## CPU
 

@@ -86,13 +86,20 @@ pub module ppu (
     var reg_oam_addr : logic       <8> ;
     var fine_x_scroll: logic       <3> ;
 
-    // Gowinで小さいパレットRAMをRAM16系に推論させず、simに近いregister実装に固定する。
-    // FPGAの未初期化値で背景色が固定されないよう、reset時は既知の黒系色にする。
-    var palette_ram       : logic<8> [32];
-    var oam               : oam_t    [64];
-    var sprite_zero_hit   : logic        ;
-    var ppu_data_buffer   : logic<8>     ;
-    var ppu_data_read_wait: logic<2>     ;
+    var palette_ram        : logic<8> [32];
+    var oam                : oam_t    [64];
+    var sprite_zero_hit    : logic        ;
+    var sprite_overflow_hit: logic        ;
+    var ppu_data_buffer    : logic<8>     ;
+    var ppu_io_bus         : logic<8>     ;
+
+    enum ppu_data_read_state_t {
+        IDLE,
+        WAIT_RESPONSE,
+        CAPTURE,
+    }
+
+    var ppu_data_read_state: ppu_data_read_state_t;
 
     // ppubus.address mux
     var ppu_addr_cpu   : logic<14>;
@@ -101,13 +108,14 @@ pub module ppu (
     // 実機PPUの/INTと同様に、VBlank flagとNMI enableがともに1の間Lowにする。
     assign nmi_n = !(reg_status.vblank && reg_ctrl.nmi_enable);
 
+    // CPUアクセスと描画処理からPPUメモリbusの要求を選択する。
     always_comb {
         ppubus.addr  = ppu_addr_render;
         ppubus.ren   = 1;
         ppubus.wen   = 0;
         ppubus.wdata = 0;
 
-        if (ppu_data_read_wait != 0) {
+        if (ppu_data_read_state != ppu_data_read_state_t::IDLE) {
             ppubus.addr = ppu_addr_cpu;
         }
 
@@ -118,43 +126,57 @@ pub module ppu (
         }
     }
 
-    // register bus
+    // CPUからPPUレジスタへの読み書きと内部状態を管理する。
     always_ff {
         if_reset {
-            ppu_addr_cpu       = 0;
-            cpubus.rdata       = 0;
-            reg_ctrl           = 0;
-            reg_mask           = 0;
-            reg_status         = 0;
-            reg_w              = 0;
-            reg_v              = 0;
-            reg_t              = 0;
-            fine_x_scroll      = 0;
-            reg_oam_addr       = 0;
-            palette_ram        = '{default: 8'h00};
-            oam                = '{default: 0};
-            ppu_data_buffer    = 0;
-            ppu_data_read_wait = 0;
+            ppu_addr_cpu  = 0;
+            cpubus.rdata  = 0;
+            reg_ctrl      = 0;
+            reg_mask      = 0;
+            reg_status    = 0;
+            reg_w         = 0;
+            reg_v         = 0;
+            reg_t         = 0;
+            fine_x_scroll = 0;
+            reg_oam_addr  = 0;
+            // palette RAMとOAMの全エントリをresetすることで、全配列resetを持たない
+            // Gowin RAMへの推論を避け、FFとして実装する。パレット番号とOAMを既知の0にする。
+            palette_ram         = '{default: 0};
+            oam                 = '{default: 0};
+            ppu_data_buffer     = 0;
+            ppu_io_bus          = 0;
+            ppu_data_read_state = ppu_data_read_state_t::IDLE;
         } else if !frame_wait {
-            if (ppu_data_read_wait != 0) {
-                if (ppu_data_read_wait == 1) {
-                    ppu_data_buffer    = ppubus.rdata;
-                    ppu_data_read_wait = 0;
-                } else {
-                    ppu_data_read_wait = ppu_data_read_wait - 1;
+            case (ppu_data_read_state) {
+                ppu_data_read_state_t::WAIT_RESPONSE: {
+                    ppu_data_read_state = ppu_data_read_state_t::CAPTURE;
                 }
+                ppu_data_read_state_t::CAPTURE: {
+                    ppu_data_buffer     = ppubus.rdata;
+                    ppu_data_read_state = ppu_data_read_state_t::IDLE;
+                }
+                default: {}
             }
 
             if (scanline == VBLANK_SCANLINE && cycle == 0) {
                 reg_status.vblank = 1;
             } else if (scanline == PRE_RENDER_SCANLINE && cycle == 0) {
-                reg_status.vblank      = 0;
-                reg_status.sprite0_hit = 0;
-            } else if (sprite_zero_hit) {
-                reg_status.sprite0_hit = 1;
+                reg_status.vblank          = 0;
+                reg_status.sprite0_hit     = 0;
+                reg_status.sprite_overflow = 0;
+            } else {
+                if (sprite_zero_hit) {
+                    reg_status.sprite0_hit = 1;
+                }
+                if (sprite_overflow_hit) {
+                    reg_status.sprite_overflow = 1;
+                }
             }
 
             if (cpubus.wen) {
+                // PPUレジスタへの書き込み値は内部I/O busに残る。
+                // PPUSTATUSの下位5bitとpalette readの上位2bitはこの値を返す。
+                ppu_io_bus = cpubus.wdata;
                 case (cpubus.addr) {
                     PPUCTRL_ADDR: {
                         reg_ctrl     = cpubus.wdata;
@@ -178,7 +200,8 @@ pub module ppu (
                                 oam[reg_oam_addr[7:2]].tile = cpubus.wdata;
                             }
                             2: {
-                                oam[reg_oam_addr[7:2]].attr = cpubus.wdata;
+                                // 属性バイトのbit 2～4は実機PPUに存在しないため0として保存する。
+                                oam[reg_oam_addr[7:2]].attr = cpubus.wdata & 8'hE3;
                             }
                             default: {
                                 oam[reg_oam_addr[7:2]].x = cpubus.wdata;
@@ -219,7 +242,8 @@ pub module ppu (
             } else if (cpubus.ren) {
                 case (cpubus.addr) {
                     PPUSTATUS_ADDR: {
-                        cpubus.rdata      = reg_status;
+                        cpubus.rdata      = {reg_status, ppu_io_bus[4:0]};
+                        ppu_io_bus        = cpubus.rdata;
                         reg_status.vblank = 0;
                         reg_w             = 0;
                     }
@@ -238,20 +262,29 @@ pub module ppu (
                                 cpubus.rdata = oam[reg_oam_addr[7:2]].x;
                             }
                         }
+                        ppu_io_bus = cpubus.rdata;
                     }
                     PPUDATA_ADDR: {
                         if (is_palette_addr(reg_v)) {
-                            cpubus.rdata = palette_ram[palette_addr(reg_v[4:0])];
+                            // パレット値は遅延させずに返すが、内部read bufferは
+                            // パレット領域の裏にミラーされたネームテーブルから更新する。
+                            let palette_data       : logic<6> = palette_ram[palette_addr(reg_v[4:0])][5:0];
+                            cpubus.rdata        = {
+                                ppu_io_bus[7:6], if reg_mask.greyscale ? palette_data & 6'h30 : palette_data
+                            };
+                            ppu_addr_cpu        = reg_v[13:0] - 14'h1000;
+                            ppu_data_read_state = ppu_data_read_state_t::WAIT_RESPONSE;
                         } else {
-                            cpubus.rdata       = ppu_data_buffer;
-                            ppu_addr_cpu       = reg_v[13:0];
-                            ppu_data_read_wait = 2;
+                            cpubus.rdata        = ppu_data_buffer;
+                            ppu_addr_cpu        = reg_v[13:0];
+                            ppu_data_read_state = ppu_data_read_state_t::WAIT_RESPONSE;
                         }
 
-                        reg_v = reg_v + (if reg_ctrl.vram_increment ? 32 : 1);
+                        reg_v      = reg_v + (if reg_ctrl.vram_increment ? 32 : 1);
+                        ppu_io_bus = cpubus.rdata;
                     }
                     default: {
-                        cpubus.rdata = 0;
+                        cpubus.rdata = ppu_io_bus;
                     }
                 }
             }
@@ -273,6 +306,7 @@ pub module ppu (
         }
     }
 
+    // 走査線と走査線内cycleを進め、フレーム終端で同期を待つ。
     always_ff {
         if_reset {
             cycle      = 0;
@@ -329,7 +363,7 @@ pub module ppu (
     var sprite_x           : logic<8> [8];
     var sprite_tile        : logic<8> [8];
     var sprite_attr        : logic<8> [8];
-    var sprite_row         : logic<3> [8];
+    var sprite_row         : logic<4> [8];
     var sprite_pattern_low : logic<8> [8];
     var sprite_pattern_high: logic<8> [8];
     var sprite_is_zero     : logic    [8];
@@ -338,30 +372,39 @@ pub module ppu (
     var eval_sprite_x      : logic<8> [8];
     var eval_sprite_tile   : logic<8> [8];
     var eval_sprite_attr   : logic<8> [8];
-    var eval_sprite_row    : logic<3> [8];
+    var eval_sprite_row    : logic<4> [8];
     var eval_sprite_is_zero: logic    [8];
     var eval_sprite_count  : logic<4>    ;
 
     function sprite_on_line (
-        line : input logic<9>,
-        raw_y: input logic<8>,
+        line   : input logic<9>,
+        raw_y  : input logic<8>,
+        is_8x16: input logic   ,
     ) -> logic {
         let sprite_top: logic<9> = {1'b0, raw_y} + 1;
-        let sprite_end: logic<9> = sprite_top + 8;
+        let sprite_end: logic<9> = sprite_top + (if is_8x16 ? 16 : 8);
         return line >= sprite_top && line <: sprite_end;
     }
 
     function sprite_line_row (
-        line : input logic<9>,
-        raw_y: input logic<8>,
-        attr : input logic<8>,
-    ) -> logic<3> {
+        line   : input logic<9>,
+        raw_y  : input logic<8>,
+        attr   : input logic<8>,
+        is_8x16: input logic   ,
+    ) -> logic<4> {
         let sprite_top: logic<9> = {1'b0, raw_y} + 1;
-        let raw_row   : logic<3> = line[2:0] - sprite_top[2:0];
-        return if attr[7] ? 7 - raw_row : raw_row;
+        let raw_row   : logic<4> = line[3:0] - sprite_top[3:0];
+        let last_row  : logic<4> = if is_8x16 ? 15 : 7;
+        return if attr[7] ? last_row - raw_row : raw_row;
     }
 
-    // VRAMとキャラクタROMからデータを取ってくる
+    // 走査線評価中に9個目のスプライトを見つけたサイクルだけ通知する。
+    always_comb {
+        sprite_overflow_hit = rendering_enabled && visible && cycle <: 64 && sprite_eval_line <: 240
+            && eval_sprite_count >= 8 && sprite_on_line(sprite_eval_line, oam[cycle[5:0]].y, reg_ctrl.sprite_size);
+    }
+
+    // 背景とスプライトを評価し、VRAMとCHRから描画データを取得する。
     always_ff {
         if_reset {
             ppu_addr_render       = 0;
@@ -456,23 +499,26 @@ pub module ppu (
                     eval_sprite_count   = 0;
                 }
 
-                if (cycle <: 64 && sprite_eval_line <: 240) {
+                if (rendering_enabled && cycle <: 64 && sprite_eval_line <: 240) {
                     let oam_index      : logic<6> = cycle[5:0];
                     let sprite_oam_y   : logic<8> = oam[oam_index].y;
                     let sprite_oam_attr: logic<8> = oam[oam_index].attr;
 
-                    if (eval_sprite_count <: 8 && sprite_on_line(sprite_eval_line, sprite_oam_y)) {
-                        eval_sprite_valid[eval_sprite_count[2:0]]   = 1;
-                        eval_sprite_x[eval_sprite_count[2:0]]       = oam[oam_index].x;
-                        eval_sprite_tile[eval_sprite_count[2:0]]    = oam[oam_index].tile;
-                        eval_sprite_attr[eval_sprite_count[2:0]]    = sprite_oam_attr;
-                        eval_sprite_row[eval_sprite_count[2:0]]     = sprite_line_row(
-                            sprite_eval_line,
-                            sprite_oam_y,
-                            sprite_oam_attr,
-                        );
-                        eval_sprite_is_zero[eval_sprite_count[2:0]] = oam_index == 0;
-                        eval_sprite_count                           = eval_sprite_count + 1;
+                    if (sprite_on_line(sprite_eval_line, sprite_oam_y, reg_ctrl.sprite_size)) {
+                        if (eval_sprite_count <: 8) {
+                            eval_sprite_valid[eval_sprite_count[2:0]]   = 1;
+                            eval_sprite_x[eval_sprite_count[2:0]]       = oam[oam_index].x;
+                            eval_sprite_tile[eval_sprite_count[2:0]]    = oam[oam_index].tile;
+                            eval_sprite_attr[eval_sprite_count[2:0]]    = sprite_oam_attr;
+                            eval_sprite_row[eval_sprite_count[2:0]]     = sprite_line_row(
+                                sprite_eval_line,
+                                sprite_oam_y,
+                                sprite_oam_attr,
+                                reg_ctrl.sprite_size,
+                            );
+                            eval_sprite_is_zero[eval_sprite_count[2:0]] = oam_index == 0;
+                            eval_sprite_count                           = eval_sprite_count + 1;
+                        }
                     }
                 }
 
@@ -494,12 +540,19 @@ pub module ppu (
                 sprite_is_zero      = eval_sprite_is_zero;
                 sprite_eval_count   = eval_sprite_count;
             } else if (cycle >= 257 && cycle <: 289) {
-                let sprite_fetch_cycle : logic<9>  = cycle - 257;
-                let sprite_fetch_slot  : logic<3>  = sprite_fetch_cycle[4:2];
-                let sprite_fetch_phase : logic<2>  = sprite_fetch_cycle[1:0];
-                let sprite_pattern_base: logic<14> = if reg_ctrl.sprite_pattern_table ? 14'h1000 : 14'h0000;
-                let sprite_chr_addr    : logic<14> = sprite_pattern_base + sprite_tile[sprite_fetch_slot] * 16
-                    + sprite_row[sprite_fetch_slot];
+                let sprite_fetch_cycle: logic<9> = cycle - 257;
+                let sprite_fetch_slot : logic<3> = sprite_fetch_cycle[4:2];
+                let sprite_fetch_phase: logic<2> = sprite_fetch_cycle[1:0];
+                // 8x16ではtile番号bit 0がCHR bankを選び、上下8行で偶数・奇数tileを使う。
+                let sprite_chr_addr: logic<14> = if reg_ctrl.sprite_size ?
+                    {
+                        1'b0, sprite_tile[sprite_fetch_slot][0], sprite_tile[sprite_fetch_slot][7:1],
+                        sprite_row[sprite_fetch_slot][3], 1'b0, sprite_row[sprite_fetch_slot][2:0]
+                    }
+                :
+                    (if reg_ctrl.sprite_pattern_table ? 14'h1000 : 14'h0000) + sprite_tile[sprite_fetch_slot] * 16
+                        + sprite_row[sprite_fetch_slot]
+                ;
 
                 case (sprite_fetch_phase) {
                     0: {
@@ -531,6 +584,7 @@ pub module ppu (
     var sprite_palette_select: logic<2>;
     var sprite_zero_pixel    : logic   ;
     var bg_palette_addr      : logic<5>;
+    var palette_index_raw    : logic<6>;
 
     assign bg_palette_addr          = {1'b0, bg_palette_select, color_2bit};
     assign debug_palette0           = palette_ram[0];
@@ -549,11 +603,12 @@ pub module ppu (
     assign bg_visible        = reg_mask.show_background && (reg_mask.show_background_left || !(cycle <: 8));
     assign bg_pixel_visible  = bg_visible && color_2bit != 0;
     assign sprite_visible    = reg_mask.show_sprites && (reg_mask.show_sprites_left || !(cycle <: 8));
-    // SMB waits for sprite0 hit before changing scroll mid-frame.  This PPU's
-    // background fetch is simplified, so tying the hit to the exact fetched
-    // background pixel can miss the split point during horizontal scroll.
-    assign sprite_zero_hit = visible && bg_visible && sprite_zero_pixel;
+    // SMBは画面途中のスクロール変更前にsprite zero hitを待つ。
+    // 背景fetchを簡略化しているため、実際の背景pixelとの衝突だけで判定すると
+    // 横スクロール時の分割位置を逃すことがある。
+    assign sprite_zero_hit = visible && cycle != 255 && bg_visible && sprite_zero_pixel;
 
+    // OAM順で最初に見つかった不透明なスプライトpixelを選択する。
     always_comb {
         sprite_pixel_visible  = 0;
         sprite_priority_back  = 0;
@@ -580,15 +635,19 @@ pub module ppu (
         }
     }
 
+    // 背景とスプライトを合成し、最終palette番号を出力する。
     always_comb {
-        if (cycle <: 256 && scanline <: 240) {
-            if (sprite_pixel_visible && (!sprite_priority_back || !bg_pixel_visible)) {
-                pixel_index = palette_ram[{1'b1, sprite_palette_select, sprite_color_2bit}][5:0];
-            } else if (bg_pixel_visible) {
-                pixel_index = palette_ram[bg_palette_addr][5:0];
-            } else {
-                pixel_index = palette_ram[5'd0][5:0];
-            }
+        if (sprite_pixel_visible && (!sprite_priority_back || !bg_pixel_visible)) {
+            palette_index_raw = palette_ram[{1'b1, sprite_palette_select, sprite_color_2bit}][5:0];
+        } else if (bg_pixel_visible) {
+            palette_index_raw = palette_ram[bg_palette_addr][5:0];
+        } else {
+            palette_index_raw = palette_ram[5'd0][5:0];
+        }
+
+        if (visible) {
+            // PPUMASK.0が1のとき、色相を落として輝度成分だけを出力する。
+            pixel_index = if reg_mask.greyscale ? palette_index_raw & 6'h30 : palette_index_raw;
         } else {
             pixel_index = 6'h0F;
         }
