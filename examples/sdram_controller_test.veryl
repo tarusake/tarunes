@@ -1,0 +1,195 @@
+#[test(test_sdram_controller)]
+module test_sdram_controller {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+    var req_valid  : logic    ;
+    var req_ready  : logic    ;
+    var req_write  : logic    ;
+    var req_addr   : logic<21>;
+    var req_wdata  : logic<32>;
+    var req_wmask  : logic<4> ;
+    var rsp_valid  : logic    ;
+    var rsp_rdata  : logic<32>;
+    var initialized: logic    ;
+    var sd_cmd     : logic<3> ;
+    var sd_addr    : logic<11>;
+    var sd_bank    : logic<2> ;
+    var sd_dqm     : logic<4> ;
+    var sd_data_i  : logic<32>;
+    var sd_data_o  : logic<32>;
+    var sd_data_oe : logic    ;
+
+    inst dut: sdram_controller #(
+        POWER_WAIT_CYCLES: 4 ,
+        REFRESH_CYCLES   : 32,
+    ) (
+        clk        : clk        ,
+        rst        : rst        ,
+        req_valid  : req_valid  ,
+        req_ready  : req_ready  ,
+        req_write  : req_write  ,
+        req_addr   : req_addr   ,
+        req_wdata  : req_wdata  ,
+        req_wmask  : req_wmask  ,
+        rsp_valid  : rsp_valid  ,
+        rsp_rdata  : rsp_rdata  ,
+        initialized: initialized,
+        sd_cmd     : sd_cmd     ,
+        sd_addr    : sd_addr    ,
+        sd_bank    : sd_bank    ,
+        sd_dqm     : sd_dqm     ,
+        sd_data_i  : sd_data_i  ,
+        sd_data_o  : sd_data_o  ,
+        sd_data_oe : sd_data_oe ,
+    );
+
+    var mem         : logic<32> [5];
+    var init_step   : logic<3>     ;
+    var refreshes   : logic<16>    ;
+    var row_active  : logic        ;
+    var active_addr : logic<13>    ;
+    var read_pending: logic        ;
+    var read_data   : logic<32>    ;
+
+    function slot_for_address (
+        addr: input logic<21>,
+    ) -> logic<3> {
+        case (addr) {
+            21'h000000: return 0;
+            21'h080100: return 1;
+            21'h100200: return 2;
+            21'h180300: return 3;
+            21'h1FFFFF: return 4;
+            default   : return 7;
+        }
+    }
+
+    // SDRAMの初期化コマンド、bank/row/column、自動プリチャージ、DQMを検証する。
+    // コントローラの立ち上がりの後でSDRAMがコマンドを取得するため、
+    // 次の立ち上がりでコマンドを観測し、その1クロック後にCAS=2のデータを返す。
+    always_ff (clk, rst) {
+        if_reset {
+            mem          = '{default: 0};
+            init_step    = 0;
+            refreshes    = 0;
+            row_active   = 0;
+            active_addr  = 0;
+            read_pending = 0;
+            read_data    = 0;
+            sd_data_i    = 0;
+        } else {
+            if (read_pending) {
+                sd_data_i    = read_data;
+                read_pending = 0;
+            }
+            case (sd_cmd) {
+                3'b010: {
+                    $assert(init_step == 0 && sd_addr[10]);
+                    init_step = 1;
+                }
+                3'b001: {
+                    $assert(!row_active);
+                    if (init_step <: 3) {
+                        $assert(init_step != 0);
+                        init_step += 1;
+                    }
+                    refreshes += 1;
+                }
+                3'b000: {
+                    $assert(init_step == 3 && sd_addr == 11'h020);
+                    init_step = 4;
+                }
+                3'b011: {
+                    $assert(init_step == 4 && !row_active);
+                    row_active  = 1;
+                    active_addr = {sd_bank, sd_addr};
+                }
+                3'b100, 3'b101: {
+                    let slot: logic<3> = slot_for_address({active_addr, sd_addr[7:0]});
+                    $assert(slot <: 5 && row_active && sd_addr[10] && sd_bank == active_addr[12:11]);
+                    row_active = 0;
+                    if (sd_cmd == 3'b100) {
+                        $assert(sd_data_oe);
+                        if (!sd_dqm[0]) {
+                            mem[slot][7:0]   = sd_data_o[7:0];
+                        }
+                        if (!sd_dqm[1]) {
+                            mem[slot][15:8]  = sd_data_o[15:8];
+                        }
+                        if (!sd_dqm[2]) {
+                            mem[slot][23:16] = sd_data_o[23:16];
+                        }
+                        if (!sd_dqm[3]) {
+                            mem[slot][31:24] = sd_data_o[31:24];
+                        }
+                    } else {
+                        $assert(!sd_data_oe && sd_dqm == 0);
+                        read_pending = 1;
+                        read_data    = mem[slot];
+                    }
+                }
+                default: $assert(!sd_data_oe);
+            }
+        }
+    }
+
+    function transact (
+        write: input logic    ,
+        addr : input logic<21>,
+        data : input logic<32>,
+        mask : input logic<4> ,
+    ) {
+        for _i in 0..64 {
+            if (req_ready) {
+                break;
+            }
+            clk.next();
+        }
+        $assert(req_ready);
+        req_valid = 1;
+        req_write = write;
+        req_addr  = addr;
+        req_wdata = data;
+        req_wmask = mask;
+        clk.next();
+        req_valid = 0;
+        for _i in 0..64 {
+            if (rsp_valid) {
+                break;
+            }
+            clk.next();
+        }
+        $assert(rsp_valid);
+    }
+
+    initial {
+        req_valid = 0;
+        req_write = 0;
+        req_addr  = 0;
+        req_wdata = 0;
+        req_wmask = 0;
+        rst.assert();
+        clk.next(40);
+        $assert(initialized && init_step == 4);
+        transact(1, 21'h000000, 32'h11223344, 4'b1111);
+        transact(1, 21'h080100, 32'hAABBCCDD, 4'b1111);
+        transact(1, 21'h100200, 32'h55667788, 4'b1111);
+        transact(1, 21'h180300, 32'h99AABBCC, 4'b1111);
+        transact(1, 21'h1FFFFF, 32'hDEADBEEF, 4'b1111);
+        // 一部のバイトだけを書き換え、マスクされたバイトを保持する。
+        transact(1, 21'h000000, 32'hFEDCBA98, 4'b0101);
+        clk.next(100);
+        $assert(refreshes >= 4);
+        transact(0, 21'h000000, 0, 0);
+        $assert(rsp_rdata == 32'h11DC3398);
+        transact(0, 21'h080100, 0, 0);
+        $assert(rsp_rdata == 32'hAABBCCDD);
+        transact(0, 21'h100200, 0, 0);
+        $assert(rsp_rdata == 32'h55667788);
+        transact(0, 21'h180300, 0, 0);
+        $assert(rsp_rdata == 32'h99AABBCC);
+        transact(0, 21'h1FFFFF, 0, 0);
+        $assert(rsp_rdata == 32'hDEADBEEF);
+        $finish();
+    }
+}

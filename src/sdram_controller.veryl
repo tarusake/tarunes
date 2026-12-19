@@ -1,0 +1,224 @@
+/// Nano 20Kの64 Mbit SDR SDRAM向け32bitワード読み書き回路。
+/// 4 bank × 2048 row × 256 column。単発読み書きと自動プリチャージを利用する。
+/// SDRAM側のクロックは外部で生成した180度位相のクロックを使用する。
+pub module sdram_controller #(
+    param POWER_WAIT_CYCLES: u32 = 5400,
+    param REFRESH_CYCLES   : u32 = 256 ,
+    // 27 MHzでのコマンド間隔。WAITに入った次のクロックから加算する。
+    param PRECHARGE_WAIT: u32 = 1,
+    param REFRESH_WAIT  : u32 = 3,
+    param ACTIVATE_WAIT : u32 = 1,
+    param RECOVERY_WAIT : u32 = 3,
+) (
+    clk        : input  clock    ,
+    rst        : input  reset    ,
+    req_valid  : input  logic    ,
+    req_ready  : output logic    ,
+    req_write  : input  logic    ,
+    req_addr   : input  logic<21>,
+    req_wdata  : input  logic<32>,
+    req_wmask  : input  logic<4> ,
+    rsp_valid  : output logic    ,
+    rsp_rdata  : output logic<32>,
+    initialized: output logic    ,
+    sd_cmd     : output logic<3> , // RAS#, CAS#, WE#
+    sd_addr    : output logic<11>,
+    sd_bank    : output logic<2> ,
+    sd_dqm     : output logic<4> ,
+    sd_data_i  : input  logic<32>,
+    sd_data_o  : output logic<32>,
+    sd_data_oe : output logic    ,
+) {
+    const CMD_MODE     : logic<3> = 3'b000;
+    const CMD_REFRESH  : logic<3> = 3'b001;
+    const CMD_PRECHARGE: logic<3> = 3'b010;
+    const CMD_ACTIVATE : logic<3> = 3'b011;
+    const CMD_WRITE    : logic<3> = 3'b100;
+    const CMD_READ     : logic<3> = 3'b101;
+    const CMD_NOP      : logic<3> = 3'b111;
+
+    enum state_t {
+        POWER_WAIT,
+        PRECHARGE,
+        REFRESH_FIRST,
+        REFRESH_SECOND,
+        MODE,
+        INIT_DONE,
+        IDLE,
+        ACTIVATE,
+        READ_CMD,
+        READ_WAIT,
+        WRITE_CMD,
+        COMPLETE,
+        REFRESH,
+        WAIT,
+    }
+    var state        : state_t    ;
+    var wait_target  : state_t    ;
+    var wait_count   : logic  <16>;
+    var power_count  : logic  <32>;
+    var refresh_count: logic  <16>;
+    var refresh_due  : logic      ;
+    var address      : logic  <21>;
+    var write_request: logic      ;
+    var write_data   : logic  <32>;
+    var write_mask   : logic  <4> ;
+
+    assign refresh_due = refresh_count >= REFRESH_CYCLES;
+    assign req_ready   = state == state_t::IDLE && !refresh_due;
+    assign sd_data_o   = write_data;
+
+    // 各ステートでSDRAMへのコマンドとアドレスを組み立てる。
+    always_comb {
+        sd_cmd     = CMD_NOP;
+        sd_addr    = 0;
+        sd_bank    = 0;
+        sd_dqm     = 0;
+        sd_data_oe = 0;
+        case (state) {
+            state_t::PRECHARGE: {
+                sd_cmd  = CMD_PRECHARGE;
+                sd_addr = 11'h400;
+            }
+            state_t::REFRESH_FIRST, state_t::REFRESH_SECOND, state_t::REFRESH: {
+                sd_cmd = CMD_REFRESH;
+            }
+            state_t::MODE: {
+                // BL=1、順次アクセス、CAS latency=2。
+                sd_cmd  = CMD_MODE;
+                sd_addr = 11'h020;
+            }
+            state_t::ACTIVATE: {
+                sd_cmd  = CMD_ACTIVATE;
+                sd_bank = address[20:19];
+                sd_addr = address[18:8];
+            }
+            state_t::READ_CMD, state_t::WRITE_CMD: {
+                sd_cmd  = if state == state_t::WRITE_CMD ? CMD_WRITE : CMD_READ;
+                sd_bank = address[20:19];
+                sd_addr = {3'b100, address[7:0]};
+                if (state == state_t::WRITE_CMD) {
+                    sd_dqm     = ~write_mask;
+                    sd_data_oe = 1;
+                }
+            }
+            default: {}
+        }
+    }
+
+    // 64ms以内に4096回のリフレッシュを行うため、一定周期で要求を保持する。
+    always_ff {
+        if_reset {
+            refresh_count = 0;
+        } else if state == state_t::REFRESH || !initialized {
+            refresh_count = 0;
+        } else if !refresh_due {
+            refresh_count += 1;
+        }
+    }
+
+    // 初期化の後、アクセスとリフレッシュを順番に実行する。
+    always_ff {
+        if_reset {
+            state         = state_t::POWER_WAIT;
+            wait_target   = state_t::IDLE;
+            wait_count    = 0;
+            power_count   = 0;
+            address       = 0;
+            write_request = 0;
+            write_data    = 0;
+            write_mask    = 0;
+            initialized   = 0;
+            rsp_valid     = 0;
+            rsp_rdata     = 0;
+        } else {
+            rsp_valid = 0;
+            case (state) {
+                state_t::POWER_WAIT: {
+                    if (power_count == POWER_WAIT_CYCLES - 1) {
+                        state = state_t::PRECHARGE;
+                    } else {
+                        power_count += 1;
+                    }
+                }
+                state_t::PRECHARGE: {
+                    wait_count  = PRECHARGE_WAIT;
+                    wait_target = state_t::REFRESH_FIRST;
+                    state       = state_t::WAIT;
+                }
+                state_t::REFRESH_FIRST: {
+                    wait_count  = REFRESH_WAIT;
+                    wait_target = state_t::REFRESH_SECOND;
+                    state       = state_t::WAIT;
+                }
+                state_t::REFRESH_SECOND: {
+                    wait_count  = REFRESH_WAIT;
+                    wait_target = state_t::MODE;
+                    state       = state_t::WAIT;
+                }
+                state_t::MODE: {
+                    wait_count  = 1;
+                    wait_target = state_t::INIT_DONE;
+                    state       = state_t::WAIT;
+                }
+                state_t::INIT_DONE: {
+                    initialized = 1;
+                    state       = state_t::IDLE;
+                }
+                state_t::IDLE: {
+                    if (refresh_due) {
+                        state = state_t::REFRESH;
+                    } else if (req_valid) {
+                        address       = req_addr;
+                        write_request = req_write;
+                        write_data    = req_wdata;
+                        write_mask    = req_wmask;
+                        state         = state_t::ACTIVATE;
+                    }
+                }
+                state_t::ACTIVATE: {
+                    wait_count  = ACTIVATE_WAIT;
+                    wait_target = if write_request ? state_t::WRITE_CMD : state_t::READ_CMD;
+                    state       = state_t::WAIT;
+                }
+                state_t::READ_CMD: {
+                    wait_count = 1;
+                    state      = state_t::READ_WAIT;
+                }
+                state_t::READ_WAIT: {
+                    // CAS latency=2の応答をSDRAMクロック立ち上がりの半周期後に取り込む。
+                    if (wait_count == 0) {
+                        rsp_rdata   = sd_data_i;
+                        wait_count  = RECOVERY_WAIT;
+                        wait_target = state_t::COMPLETE;
+                        state       = state_t::WAIT;
+                    } else {
+                        wait_count -= 1;
+                    }
+                }
+                state_t::WRITE_CMD: {
+                    // データ書き込み後に自動プリチャージが終わるまで待機する。
+                    wait_count  = RECOVERY_WAIT;
+                    wait_target = state_t::COMPLETE;
+                    state       = state_t::WAIT;
+                }
+                state_t::COMPLETE: {
+                    rsp_valid = 1;
+                    state     = state_t::IDLE;
+                }
+                state_t::REFRESH: {
+                    wait_count  = REFRESH_WAIT;
+                    wait_target = state_t::IDLE;
+                    state       = state_t::WAIT;
+                }
+                state_t::WAIT: {
+                    if (wait_count == 0) {
+                        state = wait_target;
+                    } else {
+                        wait_count -= 1;
+                    }
+                }
+            }
+        }
+    }
+}
