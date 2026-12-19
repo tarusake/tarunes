@@ -1,0 +1,101 @@
+#[test(test_apu_dmc_playback)]
+module test_apu_dmc_playback {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    var tick            : logic    ;
+    var write           : logic    ;
+    var addr            : logic<5> ;
+    var wdata           : logic<8> ;
+    var request         : logic    ;
+    var address         : logic<15>;
+    var ready           : logic    ;
+    var data            : logic<8> ;
+    var irq             : logic    ;
+    var active          : logic    ;
+    var level           : logic<7> ;
+    var expected_address: logic<15>;
+
+    inst dut: apu_dmc ( clk, rst, tick, write, addr, wdata, request, address, ready, data, irq, active, level );
+
+    function write_register (
+        reg_addr: input logic<5>,
+        value   : input logic<8>,
+    ) {
+        addr  = reg_addr;
+        wdata = value;
+        write = 1;
+        clk.next();
+        write = 0;
+    }
+
+    function receive_byte (
+        value: input logic<8>,
+    ) {
+        $assert(request);
+        data  = value;
+        ready = 1;
+        clk.next();
+        ready = 0;
+    }
+
+    initial {
+        tick  = 0;
+        write = 0;
+        addr  = 0;
+        wdata = 0;
+        ready = 0;
+        data  = 0;
+        rst.assert();
+
+        // 1バイトのサンプルを最短周期で再生し、最終読み出しでIRQを立てる。
+        write_register(5'h10, 8'h8F);
+        write_register(5'h11, 8'd64);
+        write_register(5'h12, 8'h34);
+        write_register(5'h13, 0);
+        write_register(5'h15, 8'h10);
+        $assert(active && request && address == 15'h4D00);
+        clk.next(10);
+        $assert(request && address == 15'h4D00);
+        receive_byte(8'h01);
+        $assert(!active && !request && irq);
+
+        // 最初の8ビット分は無音。次の周期からLSB順に増減する。
+        tick = 1;
+        clk.next(379);
+        $assert(level == 64);
+        clk.next(53);
+        $assert(level == 64);
+        clk.next();
+        $assert(level == 66);
+        clk.next(54);
+        $assert(level == 64);
+        clk.next(324);
+        $assert(level == 52);
+        clk.next(54);
+        $assert(level == 52);
+        tick = 0;
+        write_register(5'h15, 0);
+        $assert(!irq && !active && level == 52);
+
+        // 65バイトのサンプルを$FFC0から読み、$FFFFの次は$8000になる。
+        rst.assert();
+        write_register(5'h10, 8'hCF);
+        write_register(5'h12, 8'hFF);
+        write_register(5'h13, 4);
+        write_register(5'h15, 8'h10);
+        expected_address = 15'h7FC0;
+        for _i in 0..65 {
+            $assert(address == expected_address);
+            receive_byte(8'hFF);
+            tick = 1;
+            clk.next(432);
+            tick             = 0;
+            expected_address = expected_address + 1;
+        }
+        $assert(active && request && !irq && address == 15'h7FC0);
+        write_register(5'h15, 0);
+        $assert(!active && !request && !irq);
+        $finish();
+    }
+}
