@@ -15,21 +15,20 @@ pub module hdmi_480p_scaler (
     video_x         : output logic<10>,
     video_y         : output logic<10>,
 ) {
-    const FB_WIDTH          : u32       = 256;
-    const FB_HEIGHT         : u32       = 240;
-    const FB_PIXELS         : u32       = FB_WIDTH * FB_HEIGHT;
-    const H_ACTIVE          : logic<10> = 10'd720;
-    const H_FRONT_PORCH     : logic<10> = 10'd16;
-    const H_SYNC            : logic<10> = 10'd62;
-    const H_TOTAL           : logic<10> = 10'd858;
-    const V_ACTIVE          : logic<10> = 10'd480;
-    const V_FRONT_PORCH     : logic<10> = 10'd9;
-    const V_SYNC            : logic<10> = 10'd6;
-    const V_TOTAL           : logic<10> = 10'd525;
-    const X_OFFSET          : logic<10> = 10'd104;
-    const SCALED_WIDTH      : logic<10> = 10'd512;
-    const BORDER_COLOR_INDEX: logic<6>  = 6'd1;
-    const BORDER_RGB        : logic<24> = 24'h003DA6;
+    const FB_WIDTH     : u32       = 256;
+    const FB_HEIGHT    : u32       = 240;
+    const FB_PIXELS    : u32       = FB_WIDTH * FB_HEIGHT;
+    const H_ACTIVE     : logic<10> = 10'd720;
+    const H_FRONT_PORCH: logic<10> = 10'd16;
+    const H_SYNC       : logic<10> = 10'd62;
+    const H_TOTAL      : logic<10> = 10'd858;
+    const V_ACTIVE     : logic<10> = 10'd480;
+    const V_FRONT_PORCH: logic<10> = 10'd9;
+    const V_SYNC       : logic<10> = 10'd6;
+    const V_TOTAL      : logic<10> = 10'd525;
+    const X_OFFSET     : logic<10> = 10'd104;
+    const SCALED_WIDTH : logic<10> = 10'd512;
+    const BORDER_RGB   : logic<24> = 24'h003DA6;
 
     var framebuffer: logic<6> [FB_PIXELS];
 
@@ -76,12 +75,14 @@ pub module hdmi_480p_scaler (
     assign next_read_addr = {src_y, 8'b0} + {8'b0, src_x};
     assign read_rgb       = NES_PALETTE[read_pixel];
 
+    // PPUの可視画素をフレームバッファへ書き込む。
     always_ff {
         if core_visible {
             framebuffer[write_addr] = core_pixel_index;
         }
     }
 
+    // 読み出しアドレス、画素、座標を同期させ、RGBと同期信号を同じサイクルに出力する。
     always_ff {
         if_reset {
             h_count       = 0;
@@ -116,8 +117,9 @@ pub module hdmi_480p_scaler (
                 h_count = h_count + 1;
             }
 
-            read_addr     = if scaled_area ? next_read_addr : 16'd0;
-            read_pixel    = if scaled_area ? framebuffer[read_addr] : BORDER_COLOR_INDEX;
+            read_addr = if scaled_area ? next_read_addr : 16'd0;
+            // read_addrは前クロックの座標から求めたものなので、現在のscaled_areaで遮断しない。
+            read_pixel    = framebuffer[read_addr];
             read_de       = active_area;
             read_border   = active_area && !scaled_area;
             read_x        = h_count;
@@ -140,8 +142,8 @@ pub module hdmi_480p_scaler (
             hdmi_de    = output_de;
             video_x    = output_x;
             video_y    = output_y;
-            hdmi_hsync = !(h_count >= H_ACTIVE + H_FRONT_PORCH && h_count <: H_ACTIVE + H_FRONT_PORCH + H_SYNC);
-            hdmi_vsync = !(v_count >= V_ACTIVE + V_FRONT_PORCH && v_count <: V_ACTIVE + V_FRONT_PORCH + V_SYNC);
+            hdmi_hsync = !(output_x >= H_ACTIVE + H_FRONT_PORCH && output_x <: H_ACTIVE + H_FRONT_PORCH + H_SYNC);
+            hdmi_vsync = !(output_y >= V_ACTIVE + V_FRONT_PORCH && output_y <: V_ACTIVE + V_FRONT_PORCH + V_SYNC);
         }
     }
 }
