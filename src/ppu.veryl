@@ -627,10 +627,8 @@ pub module ppu (
     assign bg_visible        = reg_mask.show_background && (reg_mask.show_background_left || !(cycle <: 8));
     assign bg_pixel_visible  = bg_visible && color_2bit != 0;
     assign sprite_visible    = reg_mask.show_sprites && (reg_mask.show_sprites_left || !(cycle <: 8));
-    // SMBは画面途中のスクロール変更前にsprite zero hitを待つ。
-    // 背景fetchを簡略化しているため、実際の背景pixelとの衝突だけで判定すると
-    // 横スクロール時の分割位置を逃すことがある。
-    assign sprite_zero_hit = visible && cycle != 255 && bg_visible && sprite_zero_pixel;
+    // 不透明な背景とスプライト0が重なったときだけヒットを通知する。
+    assign sprite_zero_hit = visible && cycle != 255 && bg_pixel_visible && sprite_zero_pixel;
 
     // OAM順で最初に見つかった不透明なスプライトpixelを選択する。
     always_comb {
