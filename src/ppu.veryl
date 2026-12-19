@@ -543,14 +543,16 @@ pub module ppu (
                 let sprite_fetch_cycle: logic<9> = cycle - 257;
                 let sprite_fetch_slot : logic<3> = sprite_fetch_cycle[4:2];
                 let sprite_fetch_phase: logic<2> = sprite_fetch_cycle[1:0];
+                // 空きスプライト枠ではダミーのタイル$FFを読み出す。
+                let fetch_tile: logic<8> = if sprite_valid[sprite_fetch_slot] ? sprite_tile[sprite_fetch_slot] : 8'hFF;
                 // 8x16ではtile番号bit 0がCHR bankを選び、上下8行で偶数・奇数tileを使う。
                 let sprite_chr_addr: logic<14> = if reg_ctrl.sprite_size ?
                     {
-                        1'b0, sprite_tile[sprite_fetch_slot][0], sprite_tile[sprite_fetch_slot][7:1],
+                        1'b0, fetch_tile[0], fetch_tile[7:1],
                         sprite_row[sprite_fetch_slot][3], 1'b0, sprite_row[sprite_fetch_slot][2:0]
                     }
                 :
-                    (if reg_ctrl.sprite_pattern_table ? 14'h1000 : 14'h0000) + sprite_tile[sprite_fetch_slot] * 16
+                    (if reg_ctrl.sprite_pattern_table ? 14'h1000 : 14'h0000) + fetch_tile * 16
                         + sprite_row[sprite_fetch_slot]
                 ;
 

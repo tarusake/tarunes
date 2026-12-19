@@ -203,6 +203,17 @@ module test_ppu_register_access {
         clk.next(240);
         $assert(dut.ppu_addr_render == 14'h1036);
 
+        // 空きスプライト枠の8x16読み出しはタイル$FFのCHR bank 1を参照する。
+        for i in 0..9 {
+            write_register(3'h3, i * 4);
+            write_register(3'h4, 8'hFF);
+        }
+        clk.next(341 * 2);
+        clk.next(341 + 259 - cycle);
+        $assert(!dut.sprite_valid[0]);
+        $assert(dut.ppu_addr_render[12]);
+        $assert(dut.ppu_addr_render[11:5] == 7'h7F);
+
         $finish();
     }
 }
