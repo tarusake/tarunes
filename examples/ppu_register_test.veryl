@@ -44,11 +44,16 @@ module test_ppu_register_access {
         debug_palette_write_data: debug_palette_write_data,
     );
 
-    always_comb {
-        case ppubus.addr {
-            14'h2F00: ppubus.rdata = 8'hA5;
-            14'h2000: ppubus.rdata = 8'h5A;
-            default : ppubus.rdata = 0;
+    // トップ階層のPPUバスと同じ同期CHR/VRAM応答を再現する。
+    always_ff (clk, rst) {
+        if_reset {
+            ppubus.rdata = 0;
+        } else if ppubus.ren {
+            case ppubus.addr {
+                14'h2F00: ppubus.rdata = 8'hA5;
+                14'h2000: ppubus.rdata = 8'h5A;
+                default : ppubus.rdata = 0;
+            }
         }
     }
 
@@ -91,19 +96,19 @@ module test_ppu_register_access {
 
         rst.assert();
 
-        // $3F10 mirrors the universal background entry at $3F00.
+        // $3F10は$3F00の共通背景色エントリへミラーされる。
         set_ppu_address(14'h3F10);
         write_register(3'h7, 8'h2A);
         set_ppu_address(14'h3F00);
         read_ppudata(8'h2A);
 
-        // A palette read returns immediately while also filling the delayed
-        // PPUDATA buffer from the corresponding $2Fxx nametable address.
+        // パレット読み出しは即座に値を返す一方、PPUDATAのread bufferには
+        // 対応する$2Fxxのネームテーブル値を取り込む。
         clk.next(2);
         set_ppu_address(14'h2000);
         read_ppudata(8'hA5);
 
-        // The following non-palette read returns the previous external byte.
+        // 次の非パレット読み出しでは、直前に外部バスから取得した値を返す。
         clk.next(2);
         set_ppu_address(14'h2000);
         read_ppudata(8'h5A);

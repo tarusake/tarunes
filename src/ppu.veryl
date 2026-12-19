@@ -88,11 +88,18 @@ pub module ppu (
 
     // Gowinで小さいパレットRAMをRAM16系に推論させず、simに近いregister実装に固定する。
     // FPGAの未初期化値で背景色が固定されないよう、reset時は既知の黒系色にする。
-    var palette_ram       : logic<8> [32];
-    var oam               : oam_t    [64];
-    var sprite_zero_hit   : logic        ;
-    var ppu_data_buffer   : logic<8>     ;
-    var ppu_data_read_wait: logic<2>     ;
+    var palette_ram    : logic<8> [32];
+    var oam            : oam_t    [64];
+    var sprite_zero_hit: logic        ;
+    var ppu_data_buffer: logic<8>     ;
+
+    enum ppu_data_read_state_t {
+        IDLE,
+        WAIT_RESPONSE,
+        CAPTURE,
+    }
+
+    var ppu_data_read_state: ppu_data_read_state_t;
 
     // ppubus.address mux
     var ppu_addr_cpu   : logic<14>;
@@ -107,7 +114,7 @@ pub module ppu (
         ppubus.wen   = 0;
         ppubus.wdata = 0;
 
-        if (ppu_data_read_wait != 0) {
+        if (ppu_data_read_state != ppu_data_read_state_t::IDLE) {
             ppubus.addr = ppu_addr_cpu;
         }
 
@@ -121,28 +128,30 @@ pub module ppu (
     // register bus
     always_ff {
         if_reset {
-            ppu_addr_cpu       = 0;
-            cpubus.rdata       = 0;
-            reg_ctrl           = 0;
-            reg_mask           = 0;
-            reg_status         = 0;
-            reg_w              = 0;
-            reg_v              = 0;
-            reg_t              = 0;
-            fine_x_scroll      = 0;
-            reg_oam_addr       = 0;
-            palette_ram        = '{default: 8'h00};
-            oam                = '{default: 0};
-            ppu_data_buffer    = 0;
-            ppu_data_read_wait = 0;
+            ppu_addr_cpu        = 0;
+            cpubus.rdata        = 0;
+            reg_ctrl            = 0;
+            reg_mask            = 0;
+            reg_status          = 0;
+            reg_w               = 0;
+            reg_v               = 0;
+            reg_t               = 0;
+            fine_x_scroll       = 0;
+            reg_oam_addr        = 0;
+            palette_ram         = '{default: 8'h00};
+            oam                 = '{default: 0};
+            ppu_data_buffer     = 0;
+            ppu_data_read_state = ppu_data_read_state_t::IDLE;
         } else if !frame_wait {
-            if (ppu_data_read_wait != 0) {
-                if (ppu_data_read_wait == 1) {
-                    ppu_data_buffer    = ppubus.rdata;
-                    ppu_data_read_wait = 0;
-                } else {
-                    ppu_data_read_wait = ppu_data_read_wait - 1;
+            case (ppu_data_read_state) {
+                ppu_data_read_state_t::WAIT_RESPONSE: {
+                    ppu_data_read_state = ppu_data_read_state_t::CAPTURE;
                 }
+                ppu_data_read_state_t::CAPTURE: {
+                    ppu_data_buffer     = ppubus.rdata;
+                    ppu_data_read_state = ppu_data_read_state_t::IDLE;
+                }
+                default: {}
             }
 
             if (scanline == VBLANK_SCANLINE && cycle == 0) {
@@ -241,16 +250,15 @@ pub module ppu (
                     }
                     PPUDATA_ADDR: {
                         if (is_palette_addr(reg_v)) {
-                            // Palette reads bypass the delayed PPUDATA result, but the
-                            // internal read buffer is still filled from the mirrored
-                            // nametable address underneath the palette range.
-                            cpubus.rdata       = palette_ram[palette_addr(reg_v[4:0])];
-                            ppu_addr_cpu       = reg_v[13:0] - 14'h1000;
-                            ppu_data_read_wait = 2;
+                            // パレット値は遅延させずに返すが、内部read bufferは
+                            // パレット領域の裏にミラーされたネームテーブルから更新する。
+                            cpubus.rdata        = palette_ram[palette_addr(reg_v[4:0])];
+                            ppu_addr_cpu        = reg_v[13:0] - 14'h1000;
+                            ppu_data_read_state = ppu_data_read_state_t::WAIT_RESPONSE;
                         } else {
-                            cpubus.rdata       = ppu_data_buffer;
-                            ppu_addr_cpu       = reg_v[13:0];
-                            ppu_data_read_wait = 2;
+                            cpubus.rdata        = ppu_data_buffer;
+                            ppu_addr_cpu        = reg_v[13:0];
+                            ppu_data_read_state = ppu_data_read_state_t::WAIT_RESPONSE;
                         }
 
                         reg_v = reg_v + (if reg_ctrl.vram_increment ? 32 : 1);
