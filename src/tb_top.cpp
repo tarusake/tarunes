@@ -436,6 +436,11 @@ private:
         if (addr >= 0x8000) {
             return readPrgByte(root, addr);
         }
+#if MAPPER_MMC3
+        if (addr >= 0x6000 && root->tarunes_top__DOT__prg_ram_enable) {
+            return root->tarunes_top__DOT__g_mmc3__DOT__prg_ram__DOT__mem[addr & 0x1fff];
+        }
+#endif
         return 0;
     }
 
@@ -448,6 +453,12 @@ private:
             *value = readPrgByte(root, addr);
             return true;
         }
+#if MAPPER_MMC3
+        if (addr >= 0x6000 && root->tarunes_top__DOT__prg_ram_enable) {
+            *value = readByte(root, addr);
+            return true;
+        }
+#endif
         if (addr == 0x2002) {
             *value = (root->scanline >= 241 && root->scanline <= 260) ? 0x80 : 0x00;
             return true;

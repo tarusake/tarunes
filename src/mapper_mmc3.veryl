@@ -3,17 +3,19 @@
 /// CPUアドレスは`$8000`を0とした15bit、PPUアドレスはCHR領域の14bitを受け取る。
 /// 現段階ではSuper Mario Bros. 3に合わせ、256 KiB PRG ROMと128 KiB CHR ROMを扱う。
 pub module mapper_mmc3 (
-    clk                 : input  clock    ,
-    rst                 : input  reset    ,
-    stall               : input  logic    ,
-    cpu_addr            : input  logic<15>,
-    cpu_wdata           : input  logic<8> ,
-    cpu_wen             : input  logic    ,
-    ppu_addr            : input  logic<14>,
-    prg_addr            : output logic<18>,
-    chr_addr            : output logic<17>,
-    mirroring_horizontal: output logic    ,
-    irq                 : output logic    ,
+    clk                  : input  clock    ,
+    rst                  : input  reset    ,
+    stall                : input  logic    ,
+    cpu_addr             : input  logic<15>,
+    cpu_wdata            : input  logic<8> ,
+    cpu_wen              : input  logic    ,
+    ppu_addr             : input  logic<14>,
+    prg_addr             : output logic<18>,
+    chr_addr             : output logic<17>,
+    mirroring_horizontal : output logic    ,
+    prg_ram_enable       : output logic    ,
+    prg_ram_write_protect: output logic    ,
+    irq                  : output logic    ,
 ) {
     var bank_select  : logic<3>    ;
     var prg_mode     : logic       ;
@@ -44,14 +46,16 @@ pub module mapper_mmc3 (
         }
     }
 
-    // CPU書き込みでbank選択、bank番号、nametable mirroringを更新する。
+    // CPU書き込みでバンク、ミラーリング、PRG RAM制御を更新する。
     always_ff {
         if_reset {
-            bank_select          = 0;
-            prg_mode             = 0;
-            chr_invert           = 0;
-            bank_register        = '{default: 0};
-            mirroring_horizontal = 0;
+            bank_select           = 0;
+            prg_mode              = 0;
+            chr_invert            = 0;
+            bank_register         = '{default: 0};
+            mirroring_horizontal  = 0;
+            prg_ram_enable        = 0;
+            prg_ram_write_protect = 0;
         } else if !stall && cpu_wen {
             case (cpu_addr[14:13]) {
                 2'b00: {
@@ -72,10 +76,14 @@ pub module mapper_mmc3 (
                     if (!cpu_addr[0]) {
                         // `$A000`のbit 0で垂直・水平ミラーリングを切り替える。
                         mirroring_horizontal = cpu_wdata[0];
+                    } else {
+                        // `$A001`のbit 7でRAMを有効化し、bit 6で書き込みを禁止する。
+                        prg_ram_enable        = cpu_wdata[7];
+                        prg_ram_write_protect = cpu_wdata[6];
                     }
                 }
                 default: {
-                    // IRQとPRG RAM制御はそれぞれ独立した順序回路で扱う。
+                    // IRQ制御は別の順序回路で扱う。
                 }
             }
         }

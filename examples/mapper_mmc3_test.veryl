@@ -3,28 +3,32 @@ module test_mapper_mmc3_bank_mapping {
     inst clk: $tb::clock_gen;
     inst rst: $tb::reset_gen ( clk );
 
-    var stall               : logic    ;
-    var cpu_addr            : logic<15>;
-    var cpu_wdata           : logic<8> ;
-    var cpu_wen             : logic    ;
-    var ppu_addr            : logic<14>;
-    var prg_addr            : logic<18>;
-    var chr_addr            : logic<17>;
-    var mirroring_horizontal: logic    ;
-    var irq                 : logic    ;
+    var stall                : logic    ;
+    var cpu_addr             : logic<15>;
+    var cpu_wdata            : logic<8> ;
+    var cpu_wen              : logic    ;
+    var ppu_addr             : logic<14>;
+    var prg_addr             : logic<18>;
+    var chr_addr             : logic<17>;
+    var mirroring_horizontal : logic    ;
+    var irq                  : logic    ;
+    var prg_ram_enable       : logic    ;
+    var prg_ram_write_protect: logic    ;
 
     inst dut: mapper_mmc3 (
-        clk                 : clk                 ,
-        rst                 : rst                 ,
-        stall               : stall               ,
-        cpu_addr            : cpu_addr            ,
-        cpu_wdata           : cpu_wdata           ,
-        cpu_wen             : cpu_wen             ,
-        ppu_addr            : ppu_addr            ,
-        prg_addr            : prg_addr            ,
-        chr_addr            : chr_addr            ,
-        mirroring_horizontal: mirroring_horizontal,
-        irq                 : irq                 ,
+        clk                  : clk                  ,
+        rst                  : rst                  ,
+        stall                : stall                ,
+        cpu_addr             : cpu_addr             ,
+        cpu_wdata            : cpu_wdata            ,
+        cpu_wen              : cpu_wen              ,
+        ppu_addr             : ppu_addr             ,
+        prg_addr             : prg_addr             ,
+        chr_addr             : chr_addr             ,
+        mirroring_horizontal : mirroring_horizontal ,
+        irq                  : irq                  ,
+        prg_ram_enable       : prg_ram_enable       ,
+        prg_ram_write_protect: prg_ram_write_protect,
     );
 
     function write_mapper (
@@ -100,6 +104,15 @@ module test_mapper_mmc3_bank_mapping {
 
         // `$A000`偶数書き込みのbit 0でnametable mirroringを切り替える。
         $assert(!mirroring_horizontal);
+
+        // PRG RAMの有効化と書き込み保護を切り替える。
+        $assert(!prg_ram_enable);
+        write_mapper(15'h2001, 8'h80);
+        $assert(prg_ram_enable && !prg_ram_write_protect);
+        write_mapper(15'h2001, 8'hC0);
+        $assert(prg_ram_enable && prg_ram_write_protect);
+        write_mapper(15'h2001, 8'h00);
+        $assert(!prg_ram_enable);
         write_mapper(15'h2000, 8'h01);
         $assert(mirroring_horizontal);
         write_mapper(15'h2000, 8'h00);
