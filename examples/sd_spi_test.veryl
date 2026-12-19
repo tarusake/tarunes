@@ -1,0 +1,192 @@
+#[test(test_sd_spi_reader)]
+module test_sd_spi_reader {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+    var block_req : logic    ;
+    var block_lba : logic<32>;
+    var data_ready: logic    ;
+    var miso      : logic    ;
+    var cs_n      : logic    ;
+    var sclk      : logic    ;
+    var mosi      : logic    ;
+    var ready     : logic    ;
+    var data_valid: logic    ;
+    var data      : logic<8> ;
+    var block_done: logic    ;
+    var error     : logic    ;
+
+    inst dut: sd_spi_reader #(
+        POWER_WAIT_CYCLES: 4,
+        SLOW_HALF_CYCLES : 2,
+        FAST_HALF_CYCLES : 2,
+    ) (
+        clk       : clk       ,
+        rst       : rst       ,
+        block_req : block_req ,
+        block_lba : block_lba ,
+        data_ready: data_ready,
+        sd_miso   : miso      ,
+        sd_cs_n   : cs_n      ,
+        sd_clk    : sclk      ,
+        sd_mosi   : mosi      ,
+        ready     : ready     ,
+        data_valid: data_valid,
+        data      : data      ,
+        block_done: block_done,
+        error     : error     ,
+    );
+
+    var sclk_d       : logic    ;
+    var bit_index    : logic<3> ;
+    var byte_index   : logic<10>;
+    var frame        : logic<48>;
+    var command      : logic<6> ;
+    var command_count: logic<4> ;
+    var acmd_count   : logic<2> ;
+    var response_byte: logic<8> ;
+    var received     : logic<10>;
+    var completed    : logic<2> ;
+    var no_reply     : logic    ;
+
+    assign command = frame[45:40];
+    assign miso    = if cs_n || no_reply ? 1 : response_byte[7 - bit_index];
+
+    // SPIカードのR1/R7/OCR応答と、アドレスごとに異なる512バイトを返す。
+    always_comb {
+        response_byte = 8'hFF;
+        if (byte_index >= 6) {
+            case (command) {
+                0, 55: if (byte_index == 6) {
+                    response_byte = 1;
+                }
+                8    : {
+                    case (byte_index) {
+                        6      : response_byte = 1;
+                        7, 8   : response_byte = 0;
+                        9      : response_byte = 1;
+                        10     : response_byte = 8'hAA;
+                        default: {}
+                    }
+                }
+                41: if (byte_index == 6) {
+                    response_byte = if acmd_count == 1 ? 1 : 0;
+                }
+                58: {
+                    case (byte_index) {
+                        6      : response_byte = 0;
+                        7      : response_byte = 8'hC0;
+                        8      : response_byte = 8'hFF;
+                        9      : response_byte = 8'h80;
+                        10     : response_byte = 0;
+                        default: {}
+                    }
+                }
+                17: {
+                    if (byte_index == 6) {
+                        response_byte = 0;
+                    } else if (byte_index == 8) {
+                        response_byte = 8'hFE;
+                    } else if (byte_index >= 9 && byte_index <= 520) {
+                        response_byte = (byte_index - 9) ^ frame[15:8];
+                    }
+                }
+                default: {}
+            }
+        }
+    }
+
+    // SPIのコマンドフレームを復元し、初期化順序・引数・転送データを検証する。
+    always_ff (clk, rst) {
+        if_reset {
+            sclk_d        = 0;
+            bit_index     = 0;
+            byte_index    = 0;
+            frame         = 0;
+            command_count = 0;
+            acmd_count    = 0;
+            received      = 0;
+            completed     = 0;
+        } else {
+            sclk_d = sclk;
+            if (cs_n) {
+                bit_index  = 0;
+                byte_index = 0;
+                frame      = 0;
+            } else if (!no_reply) {
+                if (!sclk_d && sclk && byte_index <: 6) {
+                    frame = {frame[46:0], mosi};
+                }
+                if (sclk_d && !sclk) {
+                    bit_index += 1;
+                    if (bit_index == 7) {
+                        byte_index += 1;
+                        if (byte_index == 5) {
+                            case (command_count) {
+                                0      : $assert(frame == 48'h400000000095);
+                                1      : $assert(frame == 48'h48000001AA87);
+                                2, 4   : $assert(frame == 48'h770000000001);
+                                3, 5   : $assert(frame == 48'h694000000001);
+                                6      : $assert(frame == 48'h7A0000000001);
+                                default: {
+                                    $assert(command == 17);
+                                    $assert(frame[39:8] == block_lba);
+                                }
+                            }
+                            command_count += 1;
+                            if (command == 41) {
+                                acmd_count += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            if (data_valid && data_ready) {
+                $assert(data == (received[7:0] ^ block_lba[7:0]));
+                received += 1;
+            }
+            if (block_done) {
+                $assert(received == 512);
+                received  =  0;
+                completed += 1;
+            }
+        }
+    }
+
+    initial {
+        block_req  = 0;
+        block_lba  = 0;
+        data_ready = 0;
+        no_reply   = 0;
+        rst.assert();
+        clk.next(5000);
+        $assert(ready && !error);
+        $assert(command_count == 7);
+
+        block_lba = 32'h12345678;
+        block_req = 1;
+        clk.next();
+        block_req = 0;
+        clk.next(1000);
+        // 転送先が待機している間は先頭バイトを保持し、SPIクロックも止める。
+        $assert(data_valid && data == 8'h78 && !sclk);
+        clk.next(100);
+        $assert(data_valid && data == 8'h78 && !sclk);
+        data_ready = 1;
+        clk.next(25000);
+        $assert(ready && completed == 1 && !error);
+
+        block_lba = 32'h000000A5;
+        block_req = 1;
+        clk.next();
+        block_req = 0;
+        clk.next(25000);
+        $assert(ready && completed == 2 && !error);
+
+        // カード未接続時も応答待ちで停止し続けない。
+        no_reply = 1;
+        rst.assert();
+        clk.next(3000);
+        $assert(error && !ready && cs_n);
+        $finish();
+    }
+}
