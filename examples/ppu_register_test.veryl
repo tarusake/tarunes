@@ -222,6 +222,12 @@ module test_ppu_register_access {
         $assert(dut.ppu_addr_render[12]);
         $assert(dut.ppu_addr_render[11:5] == 7'h7F);
 
+        // 背景の先読み後、走査線末尾ではネームテーブルアドレスを出力する。
+        clk.next(337 - cycle);
+        $assert(dut.ppu_addr_render[13:12] == 2'b10);
+        clk.next(2);
+        $assert(dut.ppu_addr_render[13:12] == 2'b10);
+
         $finish();
     }
 }

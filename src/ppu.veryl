@@ -486,6 +486,10 @@ pub module ppu (
                         bg_attr_shift_high    = {bg_attr_shift_high[14:7], bg_palette_latch[1] repeat 8};
                     }
                 }
+            } else if (rendering_enabled && (scanline <: VISIBLE_SCANLINES || scanline == PRE_RENDER_SCANLINE)
+                && (cycle == 336 || cycle == 338)) {
+                // 次の走査線に入る前にダミーネームテーブルを2回読み出す。
+                ppu_addr_render = bg_nt_addr(reg_v);
             }
 
             if (visible) {
