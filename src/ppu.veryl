@@ -604,7 +604,7 @@ pub module ppu (
     // SMBは画面途中のスクロール変更前にsprite zero hitを待つ。
     // 背景fetchを簡略化しているため、実際の背景pixelとの衝突だけで判定すると
     // 横スクロール時の分割位置を逃すことがある。
-    assign sprite_zero_hit = visible && bg_visible && sprite_zero_pixel;
+    assign sprite_zero_hit = visible && cycle != 255 && bg_visible && sprite_zero_pixel;
 
     always_comb {
         sprite_pixel_visible  = 0;
