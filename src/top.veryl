@@ -132,19 +132,24 @@ pub module top #(
     // RAM読み出し先audio_play_sampleをif_resetでも代入すると推論形から外れ、
     // Gowinの合成器がSegmentation faultで停止するため、初期値はinitialで与える。
     #[allow(initial_assign)]
-    var audio_play_sample  : logic<8>        ;
-    var audio_buffer       : logic<8>  [1024];
-    var audio_wr_ptr       : logic<10>       ;
-    var audio_rd_ptr       : logic<10>       ;
-    var audio_count        : logic<11>       ;
-    var audio_write_acc    : logic<17>       ;
-    var audio_frame_samples: logic<10>       ;
-    var audio_write_pulse  : logic           ;
-    var i2s_sample_req     : logic           ;
-    var controller1_btns   : logic<8>        ;
-    var controller2_btns   : logic<8>        ;
-    var prom_selected      : logic           ;
-    var crom_selected      : logic           ;
+    var   audio_play_sample  : logic<8>        ;
+    var   audio_buffer       : logic<8>  [1024];
+    var   audio_wr_ptr       : logic<10>       ;
+    var   audio_rd_ptr       : logic<10>       ;
+    var   audio_count        : logic<11>       ;
+    var   audio_write_acc    : logic<17>       ;
+    var   audio_frame_samples: logic<10>       ;
+    var   audio_frame_target : logic<10>       ;
+    var   audio_write_pulse  : logic           ;
+    var   audio_push         : logic           ;
+    var   audio_pop          : logic           ;
+    var   audio_playing      : logic           ;
+    const AUDIO_PREFILL      : logic<11>        = 11'd128;
+    var   i2s_sample_req     : logic           ;
+    var   controller1_btns   : logic<8>        ;
+    var   controller2_btns   : logic<8>        ;
+    var   prom_selected      : logic           ;
+    var   crom_selected      : logic           ;
 
     if (NTSC_TIMING) :g_clock_enable {
         inst clock_enable: nes_clock_enable #(
@@ -171,11 +176,13 @@ pub module top #(
     assign core_stall        = !ppu_advance;
     assign cpu_stall         = core_stall || !cpu_due || dmc_busy;
     assign irq_n             = mapper_irq_n && !dmc_irq;
-    assign apu_stall         = audio_frame_samples == AUDIO_SAMPLES_PER_FRAME || (NTSC_TIMING && core_stall);
+    assign apu_stall         = audio_frame_samples == audio_frame_target || (NTSC_TIMING && core_stall);
     assign audio_sample      = audio_sample_raw;
     assign controller2_btns  = 8'h00;
-    assign audio_write_pulse = !frame_sync && !apu_stall && audio_write_acc + {7'b0000000, AUDIO_SAMPLES_PER_FRAME}
+    assign audio_write_pulse = !frame_sync && !apu_stall && audio_write_acc + {7'b0000000, audio_frame_target}
         >= AUDIO_FRAME_CYCLES;
+    assign audio_push        = audio_write_pulse && audio_count != 11'd1024;
+    assign audio_pop         = i2s_sample_req && audio_playing && audio_count != 0;
 
     initial {
         audio_play_sample = 8'h80;
@@ -326,44 +333,60 @@ pub module top #(
     assign rom_cpu_bus.wen   = !dmc_busy && prombus.wen;
     assign rom_cpu_bus.wdata = prombus.wdata;
 
+    // 1フレームの生成サンプル数を決め、PPUの実行に合わせて等間隔に生成する。
     always_ff {
         if_reset {
-            audio_wr_ptr        = 0;
-            audio_rd_ptr        = 0;
-            audio_count         = 0;
             audio_write_acc     = 0;
             audio_frame_samples = 0;
+            audio_frame_target  = AUDIO_SAMPLES_PER_FRAME;
         } else {
             if (frame_sync) {
                 audio_write_acc     = 0;
                 audio_frame_samples = 0;
+                // HDMI 450450クロック / I2S 576クロック = 782.03125サンプル。
+                // FIFOの残量が少ないフレームは1サンプル多く生成して不足分を補う。
+                audio_frame_target = if NTSC_TIMING && audio_count <: AUDIO_PREFILL ?
+                    AUDIO_SAMPLES_PER_FRAME + 1
+                :
+                    AUDIO_SAMPLES_PER_FRAME
+                ;
             } else if (!apu_stall) {
                 if (audio_write_pulse) {
-                    audio_write_acc     = audio_write_acc + {7'b0000000, AUDIO_SAMPLES_PER_FRAME} - AUDIO_FRAME_CYCLES;
+                    audio_write_acc     = audio_write_acc + {7'b0000000, audio_frame_target} - AUDIO_FRAME_CYCLES;
                     audio_frame_samples = audio_frame_samples + 1;
                 } else {
-                    audio_write_acc = audio_write_acc + {7'b0000000, AUDIO_SAMPLES_PER_FRAME};
+                    audio_write_acc = audio_write_acc + {7'b0000000, audio_frame_target};
                 }
             }
+        }
+    }
 
-            if (audio_write_pulse && audio_count != 11'd1024) {
+    // FIFOに約2.7ms分のサンプルを蓄えてから再生し、ROM待ちによる生成の揺らぎを吸収する。
+    always_ff {
+        if_reset {
+            audio_wr_ptr  = 0;
+            audio_rd_ptr  = 0;
+            audio_count   = 0;
+            audio_playing = 0;
+        } else {
+            if !audio_playing && audio_count >= AUDIO_PREFILL {
+                audio_playing = 1;
+            } else if i2s_sample_req && audio_count == 0 {
+                audio_playing = 0;
+            }
+            if audio_push {
                 audio_buffer[audio_wr_ptr] = audio_sample_raw;
                 audio_wr_ptr               = audio_wr_ptr + 1;
-                if (!(i2s_sample_req && audio_count != 0)) {
-                    audio_count = audio_count + 1;
-                }
             }
-
-            if (i2s_sample_req) {
-                if (audio_count != 0) {
-                    audio_play_sample = audio_buffer[audio_rd_ptr];
-                    audio_rd_ptr      = audio_rd_ptr + 1;
-                    if (!audio_write_pulse) {
-                        audio_count = audio_count - 1;
-                    }
-                } else {
-                    audio_play_sample = 8'h80;
-                }
+            if audio_pop {
+                audio_play_sample = audio_buffer[audio_rd_ptr];
+                audio_rd_ptr      = audio_rd_ptr + 1;
+            }
+            // 実際に受理した読み書きだけで残量を更新する。空になった場合は直前の音を保持する。
+            if audio_push && !audio_pop {
+                audio_count = audio_count + 1;
+            } else if audio_pop && !audio_push {
+                audio_count = audio_count - 1;
             }
         }
     }
