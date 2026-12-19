@@ -159,6 +159,26 @@ module test_ppu_register_access {
         set_ppu_address(14'h2000);
         read_ppudata(8'h5A);
 
+        // 未使用スプライトを画面外へ移してから、走査線1に9個だけ置く。
+        for i in 0..64 {
+            write_register(3'h3, i * 4);
+            write_register(3'h4, 8'hFF);
+        }
+        for i in 0..9 {
+            write_register(3'h3, i * 4);
+            write_register(3'h4, 8'h00);
+        }
+
+        // プリレンダー走査線で古いoverflowをクリアし、次フレームで再評価する。
+        clk.next(260 * 341);
+        $assert(!dut.reg_status.sprite_overflow);
+        clk.next(341);
+        frame_sync = 1;
+        clk.next();
+        frame_sync = 0;
+        clk.next(16);
+        $assert(dut.reg_status.sprite_overflow);
+
         $finish();
     }
 }

@@ -86,10 +86,11 @@ pub module ppu (
     var reg_oam_addr : logic       <8> ;
     var fine_x_scroll: logic       <3> ;
 
-    var palette_ram    : logic<8> [32];
-    var oam            : oam_t    [64];
-    var sprite_zero_hit: logic        ;
-    var ppu_data_buffer: logic<8>     ;
+    var palette_ram        : logic<8> [32];
+    var oam                : oam_t    [64];
+    var sprite_zero_hit    : logic        ;
+    var sprite_overflow_hit: logic        ;
+    var ppu_data_buffer    : logic<8>     ;
 
     enum ppu_data_read_state_t {
         IDLE,
@@ -157,10 +158,16 @@ pub module ppu (
             if (scanline == VBLANK_SCANLINE && cycle == 0) {
                 reg_status.vblank = 1;
             } else if (scanline == PRE_RENDER_SCANLINE && cycle == 0) {
-                reg_status.vblank      = 0;
-                reg_status.sprite0_hit = 0;
-            } else if (sprite_zero_hit) {
-                reg_status.sprite0_hit = 1;
+                reg_status.vblank          = 0;
+                reg_status.sprite0_hit     = 0;
+                reg_status.sprite_overflow = 0;
+            } else {
+                if (sprite_zero_hit) {
+                    reg_status.sprite0_hit = 1;
+                }
+                if (sprite_overflow_hit) {
+                    reg_status.sprite_overflow = 1;
+                }
             }
 
             if (cpubus.wen) {
@@ -380,6 +387,12 @@ pub module ppu (
         return if attr[7] ? 7 - raw_row : raw_row;
     }
 
+    // 走査線評価中に9個目のスプライトを見つけたサイクルだけ通知する。
+    always_comb {
+        sprite_overflow_hit = visible && cycle <: 64 && sprite_eval_line <: 240 && eval_sprite_count >= 8
+            && sprite_on_line(sprite_eval_line, oam[cycle[5:0]].y);
+    }
+
     // VRAMとキャラクタROMからデータを取ってくる
     always_ff {
         if_reset {
@@ -480,18 +493,20 @@ pub module ppu (
                     let sprite_oam_y   : logic<8> = oam[oam_index].y;
                     let sprite_oam_attr: logic<8> = oam[oam_index].attr;
 
-                    if (eval_sprite_count <: 8 && sprite_on_line(sprite_eval_line, sprite_oam_y)) {
-                        eval_sprite_valid[eval_sprite_count[2:0]]   = 1;
-                        eval_sprite_x[eval_sprite_count[2:0]]       = oam[oam_index].x;
-                        eval_sprite_tile[eval_sprite_count[2:0]]    = oam[oam_index].tile;
-                        eval_sprite_attr[eval_sprite_count[2:0]]    = sprite_oam_attr;
-                        eval_sprite_row[eval_sprite_count[2:0]]     = sprite_line_row(
-                            sprite_eval_line,
-                            sprite_oam_y,
-                            sprite_oam_attr,
-                        );
-                        eval_sprite_is_zero[eval_sprite_count[2:0]] = oam_index == 0;
-                        eval_sprite_count                           = eval_sprite_count + 1;
+                    if (sprite_on_line(sprite_eval_line, sprite_oam_y)) {
+                        if (eval_sprite_count <: 8) {
+                            eval_sprite_valid[eval_sprite_count[2:0]]   = 1;
+                            eval_sprite_x[eval_sprite_count[2:0]]       = oam[oam_index].x;
+                            eval_sprite_tile[eval_sprite_count[2:0]]    = oam[oam_index].tile;
+                            eval_sprite_attr[eval_sprite_count[2:0]]    = sprite_oam_attr;
+                            eval_sprite_row[eval_sprite_count[2:0]]     = sprite_line_row(
+                                sprite_eval_line,
+                                sprite_oam_y,
+                                sprite_oam_attr,
+                            );
+                            eval_sprite_is_zero[eval_sprite_count[2:0]] = oam_index == 0;
+                            eval_sprite_count                           = eval_sprite_count + 1;
+                        }
                     }
                 }
 
