@@ -550,6 +550,7 @@ pub module ppu (
     var sprite_palette_select: logic<2>;
     var sprite_zero_pixel    : logic   ;
     var bg_palette_addr      : logic<5>;
+    var palette_index_raw    : logic<6>;
 
     assign bg_palette_addr          = {1'b0, bg_palette_select, color_2bit};
     assign debug_palette0           = palette_ram[0];
@@ -568,9 +569,9 @@ pub module ppu (
     assign bg_visible        = reg_mask.show_background && (reg_mask.show_background_left || !(cycle <: 8));
     assign bg_pixel_visible  = bg_visible && color_2bit != 0;
     assign sprite_visible    = reg_mask.show_sprites && (reg_mask.show_sprites_left || !(cycle <: 8));
-    // SMB waits for sprite0 hit before changing scroll mid-frame.  This PPU's
-    // background fetch is simplified, so tying the hit to the exact fetched
-    // background pixel can miss the split point during horizontal scroll.
+    // SMBは画面途中のスクロール変更前にsprite zero hitを待つ。
+    // 背景fetchを簡略化しているため、実際の背景pixelとの衝突だけで判定すると
+    // 横スクロール時の分割位置を逃すことがある。
     assign sprite_zero_hit = visible && bg_visible && sprite_zero_pixel;
 
     always_comb {
@@ -600,14 +601,17 @@ pub module ppu (
     }
 
     always_comb {
-        if (cycle <: 256 && scanline <: 240) {
-            if (sprite_pixel_visible && (!sprite_priority_back || !bg_pixel_visible)) {
-                pixel_index = palette_ram[{1'b1, sprite_palette_select, sprite_color_2bit}][5:0];
-            } else if (bg_pixel_visible) {
-                pixel_index = palette_ram[bg_palette_addr][5:0];
-            } else {
-                pixel_index = palette_ram[5'd0][5:0];
-            }
+        if (sprite_pixel_visible && (!sprite_priority_back || !bg_pixel_visible)) {
+            palette_index_raw = palette_ram[{1'b1, sprite_palette_select, sprite_color_2bit}][5:0];
+        } else if (bg_pixel_visible) {
+            palette_index_raw = palette_ram[bg_palette_addr][5:0];
+        } else {
+            palette_index_raw = palette_ram[5'd0][5:0];
+        }
+
+        if (visible) {
+            // PPUMASK.0が1のとき、色相を落として輝度成分だけを出力する。
+            pixel_index = if reg_mask.greyscale ? palette_index_raw & 6'h30 : palette_index_raw;
         } else {
             pixel_index = 6'h0F;
         }
