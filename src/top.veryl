@@ -109,6 +109,9 @@ pub module top #(
     var dma_start            : logic   ;
     var dma_page             : logic<8>;
     var cpu_halt             : logic   ;
+    var ppu_sample           : logic   ;
+    var ppu_check            : logic   ;
+    var ppu_advance          : logic   ;
     var ppu_due              : logic   ;
     var cpu_due              : logic   ;
     var cpu_stall            : logic   ;
@@ -143,14 +146,21 @@ pub module top #(
             rst        : rst           ,
             frame_wait : ppu_frame_wait,
             memory_wait: rom_wait      ,
+            nmi_n      : nmi_n         ,
             ppu_due    : ppu_due       ,
             cpu_due    : cpu_due       ,
+            ppu_advance: ppu_advance   ,
+            ppu_sample : ppu_sample    ,
+            ppu_check  : ppu_check     ,
         );
     } else :g_fast {
-        assign ppu_due = 1;
-        assign cpu_due = 1;
+        assign ppu_due     = 1;
+        assign cpu_due     = 1;
+        assign ppu_advance = !ppu_frame_wait && !rom_wait;
+        assign ppu_sample  = 1;
+        assign ppu_check   = 1;
     }
-    assign core_stall        = ppu_frame_wait || rom_wait || !ppu_due;
+    assign core_stall        = !ppu_advance;
     assign cpu_stall         = core_stall || !cpu_due;
     assign apu_stall         = audio_frame_samples == AUDIO_SAMPLES_PER_FRAME || (NTSC_TIMING && core_stall);
     assign audio_sample      = audio_sample_raw;
@@ -167,16 +177,16 @@ pub module top #(
     inst crombus: bus_if::<8, 13>;
 
     inst cpu_inst: cpu (
-        clk           : clk                 ,
-        rst           : rst                 ,
-        stall         : ppu_frame_wait      ,
-        memory_wait   : rom_wait || !cpu_due,
-        nmi_n         : nmi_n               ,
-        irq_n         : irq_n               ,
-        halt          : cpu_halt            ,
-        debug_pc      : debug_cpu_pc        ,
-        logic_analizer: logic_analizer      ,
-        cpubus        : cpubus              ,
+        clk           : clk           ,
+        rst           : rst           ,
+        stall         : ppu_frame_wait,
+        memory_wait   : cpu_stall     ,
+        nmi_n         : nmi_n         ,
+        irq_n         : irq_n         ,
+        halt          : cpu_halt      ,
+        debug_pc      : debug_cpu_pc  ,
+        logic_analizer: logic_analizer,
+        cpubus        : cpubus        ,
     );
 
     inst wram: memory::<8, 11> (
@@ -313,7 +323,7 @@ pub module top #(
         clk                     : clk                     ,
         rst                     : rst                     ,
         frame_sync              : frame_sync              ,
-        stall                   : rom_wait || !ppu_due,
+        stall                   : core_stall              ,
         cpubus                  : cpu_ppubus              ,
         ppubus                  : ppubus                  ,
         scanline                : scanline                ,
@@ -438,12 +448,17 @@ pub module top #(
         assign chr_rom_bus.wdata = 0;
         assign crombus.rdata     = chr_rom_bus.rdata;
         if (USE_EXTERNAL_ROM) :g_external_rom {
-            inst cache: mmc3_rom_cache (
+            inst cache: mmc3_rom_cache #(
+                REGISTERED_STEP: NTSC_TIMING,
+            ) (
                 clk       : clk           ,
                 rst       : rst           ,
                 frame_wait: ppu_frame_wait,
                 prg_step  : cpu_due       ,
                 chr_step  : ppu_due       ,
+                commit    : ppu_advance   ,
+                sample    : ppu_sample    ,
+                check     : ppu_check     ,
                 stall     : rom_wait      ,
                 prg_bus   : prg_rom_bus   ,
                 chr_bus   : chr_rom_bus   ,

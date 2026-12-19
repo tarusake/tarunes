@@ -2,14 +2,18 @@
 module test_nes_clock_enable {
     inst clk: $tb::clock_gen;
     inst rst: $tb::reset_gen ( clk );
-    var frame_wait : logic    ;
-    var memory_wait: logic    ;
-    var ppu_due    : logic    ;
-    var cpu_due    : logic    ;
-    var cpu2_due   : logic    ;
-    var cpu2_steps : logic<16>;
-    var ppu_steps  : logic<16>;
-    var cpu_steps  : logic<16>;
+    var frame_wait  : logic    ;
+    var memory_wait : logic    ;
+    var ppu_due     : logic    ;
+    var cpu_due     : logic    ;
+    var ppu_advance : logic    ;
+    var ppu2_advance: logic    ;
+    var nmi_n       : logic    ;
+    var cpu2_sample : logic    ;
+    var cpu2_due    : logic    ;
+    var cpu2_steps  : logic<16>;
+    var ppu_steps   : logic<16>;
+    var cpu_steps   : logic<16>;
 
     inst dut: nes_clock_enable (
         clk        : clk        ,
@@ -18,17 +22,24 @@ module test_nes_clock_enable {
         memory_wait: memory_wait,
         ppu_due    : ppu_due    ,
         cpu_due    : cpu_due    ,
+        ppu_advance: ppu_advance,
+        ppu_sample : _          ,
+        ppu_check  : _          ,
     );
 
     inst dut_cpu2: nes_clock_enable #(
         CPU_STEP_DOTS: 2,
     ) (
-        clk        : clk        ,
-        rst        : rst        ,
-        frame_wait : frame_wait ,
-        memory_wait: memory_wait,
-        ppu_due    : _          ,
-        cpu_due    : cpu2_due   ,
+        clk        : clk         ,
+        rst        : rst         ,
+        frame_wait : frame_wait  ,
+        memory_wait: memory_wait ,
+        nmi_n      : nmi_n       ,
+        ppu_due    : _           ,
+        cpu_due    : cpu2_due    ,
+        ppu_advance: ppu2_advance,
+        ppu_sample : cpu2_sample ,
+        ppu_check  : _           ,
     );
 
     // メモリ待ちを除いて実際に進んだCPUとPPUのサイクル数を数える。
@@ -37,14 +48,14 @@ module test_nes_clock_enable {
             ppu_steps  = 0;
             cpu_steps  = 0;
             cpu2_steps = 0;
-        } else if !memory_wait {
-            if ppu_due {
+        } else {
+            if ppu_advance {
                 ppu_steps += 1;
             }
-            if cpu2_due {
+            if ppu2_advance && cpu2_due {
                 cpu2_steps += 1;
             }
-            if cpu_due {
+            if ppu_advance && cpu_due {
                 cpu_steps += 1;
             }
         }
@@ -53,6 +64,7 @@ module test_nes_clock_enable {
     initial {
         frame_wait  = 0;
         memory_wait = 0;
+        nmi_n       = 1;
         rst.assert();
         clk.next(30);
         $assert(ppu_steps == 6 && cpu_steps == 2 && cpu2_steps == 3);
@@ -61,14 +73,23 @@ module test_nes_clock_enable {
         clk.next(15);
         $assert(ppu_steps == 6 && cpu_steps == 2 && cpu2_steps == 3);
         memory_wait = 0;
-        clk.next(15);
-        $assert(ppu_steps == 12 && cpu_steps == 4 && cpu2_steps == 6);
+        clk.next(30);
+        $assert(ppu_steps == 15 && cpu_steps == 5 && cpu2_steps == 7);
         frame_wait = 1;
         clk.next(30);
-        $assert(ppu_steps == 12 && cpu_steps == 4 && cpu2_steps == 6);
+        $assert(ppu_steps == 15 && cpu_steps == 5 && cpu2_steps == 7);
         frame_wait = 0;
         clk.next(15);
-        $assert(ppu_steps == 15 && cpu_steps == 5 && cpu2_steps == 7);
+        $assert(ppu_steps == 18 && cpu_steps == 6 && cpu2_steps == 9);
+        // CPUへのNMI立ち下がりでバス要求が変化するクロックは、アドレスを保存しない。
+        clk.next(7);
+        $assert(cpu2_due && cpu2_sample);
+        nmi_n = 0;
+        $assert(!cpu2_sample);
+        clk.next();
+        $assert(cpu2_sample);
+        clk.next(3);
+        $assert(cpu2_steps == 10);
         $finish();
     }
 }

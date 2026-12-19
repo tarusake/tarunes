@@ -119,3 +119,83 @@ module test_mmc3_rom_cache {
         $finish();
     }
 }
+
+#[test(test_mmc3_rom_cache_registered_step)]
+module test_mmc3_rom_cache_registered_step {
+    inst clk    : $tb::clock_gen;
+    inst rst    : $tb::reset_gen ( clk );
+    inst prg_bus: bus_if::<8, 18>;
+    inst chr_bus: bus_if::<8, 17>;
+    var stall    : logic    ;
+    var commit   : logic    ;
+    var req_valid: logic    ;
+    var req_ready: logic    ;
+    var req_addr : logic<21>;
+    var rsp_valid: logic    ;
+    var rsp_data : logic<32>;
+
+    inst dut: mmc3_rom_cache #(
+        REGISTERED_STEP: true,
+    ) (
+        clk       : clk      ,
+        rst       : rst      ,
+        frame_wait: 1'b0     ,
+        commit    : commit   ,
+        stall     : stall    ,
+        prg_bus   : prg_bus  ,
+        chr_bus   : chr_bus  ,
+        req_valid : req_valid,
+        req_ready : req_ready,
+        req_addr  : req_addr ,
+        rsp_valid : rsp_valid,
+        rsp_data  : rsp_data ,
+    );
+
+    initial {
+        commit        = 0;
+        req_ready     = 0;
+        rsp_valid     = 0;
+        rsp_data      = 32'h44332211;
+        prg_bus.addr  = 0;
+        chr_bus.addr  = 0;
+        prg_bus.ren   = 0;
+        chr_bus.ren   = 0;
+        prg_bus.wen   = 0;
+        chr_bus.wen   = 0;
+        prg_bus.wdata = 0;
+        chr_bus.wdata = 0;
+        rst.assert();
+
+        // CHRのmissを補充する。応答を受けた直後も判定クロックは更新前の値を使う。
+        chr_bus.ren = 1;
+        clk.next(2);
+        $assert(stall && req_valid && req_addr == 21'h10004);
+        // SDRAMが受理できない間にバスが変化しても、保存済みの要求アドレスを保持する。
+        chr_bus.addr = 4;
+        clk.next(3);
+        $assert(req_valid && req_addr == 21'h10004);
+        chr_bus.addr = 0;
+        req_ready    = 1;
+        clk.next();
+        req_ready = 0;
+        rsp_valid = 1;
+        $assert(stall);
+        clk.next();
+        rsp_valid = 0;
+        clk.next();
+        $assert(!stall && chr_bus.rdata == 0);
+
+        // 判定済みでも実行許可が来るまでは前回の読み出し応答を保持する。
+        commit = 1;
+        clk.next();
+        commit = 0;
+        $assert(chr_bus.rdata == 8'h11);
+        chr_bus.addr = 3;
+        clk.next(3);
+        $assert(!stall && chr_bus.rdata == 8'h11);
+        commit = 1;
+        clk.next();
+        $assert(chr_bus.rdata == 8'h44);
+        $finish();
+    }
+}

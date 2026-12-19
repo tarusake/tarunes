@@ -136,3 +136,8 @@ openFPGALoader -b tangnano20k tarunes_TangNano20k/sd_nes/impl/pnr/tarunes_tangna
 LEDの表示はSDRAM転送テストと同様で、LED4の点灯後にNESコアが起動する。
 HDMIへ接続してタイトル画面を確認する。S1でROMの再ロード、S2でStart入力を行う。
 SDカードは読み出し専用で使用する。方向キーやA/Bボタンの外部接続は未実装。
+
+HDMIのピクセルクロック、NESコア、SDRAMコントローラは共通の27 MHzで動作する。
+Clock EnableでPPUを5.4 MHz相当、CPUの内部ステートを2.7 MHz相当で進める。
+CPUの内部ステート数が6502のバスサイクル数より多いため、CPUの動作許可周期は暫定調整している。
+ROMキャッシュのアドレス保持、タグ照合、コアの実行許可を別クロックで処理する。
