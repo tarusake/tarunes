@@ -172,6 +172,12 @@ tangnano20k-sd-probe: veryl-build
 
 .PHONY: tangnano20k-sd-probe
 
+# FAT32上のmario3.nesを最後まで読み出して確認する。
+tangnano20k-sd-file-probe: veryl-build
+	$(GOWIN_SH) tarunes_TangNano20k/sd_file_probe/gowin_build.tcl
+
+.PHONY: tangnano20k-sd-file-probe
+
 # Veryl生成、ROM変換、Gowin合成・配置配線をまとめて実行する。
 tangprimer20k: veryl-build rom
 	ROM=$(ROM) $(GOWIN_SH) tarunes_TangPrimer20k/gowin_build.tcl

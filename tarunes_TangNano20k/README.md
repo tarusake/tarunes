@@ -84,3 +84,22 @@ SDカードのLBA 0を読み出す専用のテスト回路で、ROMファイル�
 
 LED2は一般的なMBR/FATブートセクタの署名だけを確認する。SDカードのデータは書き換えない。
 SDピンは[Sipeed公式のNano 20Kサンプル](https://github.com/sipeed/TangNano-20K-example/blob/main/nestang/src/nestang.cst)に合わせている。
+
+## FAT32のROMファイル読み出し実機テスト
+
+FAT32でフォーマット済みのSDHC/SDXCカードのルートに `mario3.nes` を配置する。
+MBR上のFAT32パーティション、またはパーティションなしのFAT32に対応する。
+
+```bash
+make tangnano20k-sd-file-probe
+openFPGALoader -b tangnano20k tarunes_TangNano20k/sd_file_probe/impl/pnr/sd_file_probe.fs
+```
+
+- LED0: SDカード初期化完了
+- LED1: `MARIO3.NES` を発見
+- LED2: iNESの先頭4バイト `4E 45 53 1A` が一致
+- LED3: ファイル全バイト読み出し完了
+- LED4: エラー
+
+LED0～3の点灯で成功、LED4が点灯すると失敗。S1で再実行できる。
+このテスト回路はROMデータを読み出すだけで、SDRAMへの格納は行わない。
