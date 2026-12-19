@@ -9,6 +9,7 @@
 /// | `$4000-$4015`、`$4017`書込 | APU | `A[4:0]` |
 /// | `$4014` | OAM DMA開始 | 書き込みデータを転送元ページに使用 |
 /// | `$4016-$4017`読出 | コントローラ | `A[0]` |
+/// | `$6000-$7FFF` | PRG RAM | `A[12:0]` |
 /// | `$8000-$FFFF` | PRG ROM | `A[14:0]` |
 ///
 /// 読み出し先の選択信号をクロックエッジでレジスタに保存し、次のサイクルで
@@ -28,27 +29,31 @@
 /// ], head: {text: 'CPU読出：要求の次サイクルに応答'}}
 /// ```
 pub module bus_cpu (
-    clk          : input   clock                     ,
-    rst          : input   reset                     ,
-    stall        : input   logic                     ,
-    dma_busy     : input   logic                     ,
-    dma_start    : output  logic                     ,
-    dma_page     : output  logic                  <8>,
-    cpu_halt     : output  logic                     ,
-    prom_selected: output  logic                     ,
-    cpubus       : modport bus_if::<8, 16>::slave    ,
-    cpu_ppubus   : modport bus_if::<8, 3>::master    ,
-    dma_ppubus   : modport bus_if::<8, 3>::slave     ,
-    apubus       : modport bus_if::<8, 5>::master    ,
-    ctrlbus      : modport bus_if::<8, 1>::master    ,
-    dma_wrambus  : modport bus_if::<8, 11>::slave    ,
-    wrambus      : modport bus_if::<8, 11>::master   ,
-    prombus      : modport bus_if::<8, 15>::master   ,
+    clk                  : input   clock                     ,
+    rst                  : input   reset                     ,
+    stall                : input   logic                     ,
+    dma_busy             : input   logic                     ,
+    prg_ram_enable       : input   logic                     ,
+    prg_ram_write_protect: input   logic                     ,
+    dma_start            : output  logic                     ,
+    dma_page             : output  logic                  <8>,
+    cpu_halt             : output  logic                     ,
+    prom_selected        : output  logic                     ,
+    cpubus               : modport bus_if::<8, 16>::slave    ,
+    cpu_ppubus           : modport bus_if::<8, 3>::master    ,
+    dma_ppubus           : modport bus_if::<8, 3>::slave     ,
+    apubus               : modport bus_if::<8, 5>::master    ,
+    ctrlbus              : modport bus_if::<8, 1>::master    ,
+    dma_wrambus          : modport bus_if::<8, 11>::slave    ,
+    wrambus              : modport bus_if::<8, 11>::master   ,
+    prombus              : modport bus_if::<8, 15>::master   ,
+    prg_ram_bus          : modport bus_if::<8, 13>::master   ,
 ) {
     import nes_pkg::*;
 
     var sel_ppu       : logic;
     var sel_prom      : logic;
+    var sel_prg_ram   : logic;
     var sel_wram      : logic;
     var sel_ctrl      : logic;
     var sel_apu       : logic;
@@ -63,6 +68,7 @@ pub module bus_cpu (
     assign sel_apu       = (cpubus.addr >= APU_REG_BASE && cpubus.addr <= APU_STATUS_ADDR && !sel_oamdma)
         || (cpubus.addr == CONTROLLER2_ADDR && cpubus.wen);
     assign sel_prom      = cpubus.addr >= PRG_ROM_BASE;
+    assign sel_prg_ram   = prg_ram_enable && cpubus.addr >= 16'h6000 && cpubus.addr <: PRG_ROM_BASE;
     assign prom_selected = (cpubus.ren || cpubus.wen) && sel_prom && !dma_busy;
     assign dma_start     = cpubus.wen && sel_oamdma && !oamdma_write_d && !dma_busy;
     assign dma_page      = cpubus.wdata;
@@ -99,16 +105,25 @@ pub module bus_cpu (
     assign prombus.ren   = !dma_busy && cpubus.ren && sel_prom;
     assign prombus.wen   = !dma_busy && sel_prom && cpubus.wen;
 
-    // Read bus decode
-    var sel_prom_d: logic;
-    var sel_ppu_d : logic;
-    var sel_wram_d: logic;
-    var sel_ctrl_d: logic;
-    var sel_apu_d : logic;
+    // 有効なPRG RAMへのアクセスを転送し、保護中は書き込みを禁止する。
+    assign prg_ram_bus.addr  = cpubus.addr[12:0];
+    assign prg_ram_bus.wdata = cpubus.wdata;
+    assign prg_ram_bus.ren   = !dma_busy && sel_prg_ram && cpubus.ren;
+    assign prg_ram_bus.wen   = !dma_busy && sel_prg_ram && !prg_ram_write_protect && cpubus.wen;
 
+    // Read bus decode
+    var sel_prom_d   : logic;
+    var sel_prg_ram_d: logic;
+    var sel_ppu_d    : logic;
+    var sel_wram_d   : logic;
+    var sel_ctrl_d   : logic;
+    var sel_apu_d    : logic;
+
+    // 読み出し先を応答サイクルまで保持する。
     always_ff {
         if_reset {
             sel_prom_d     = 0;
+            sel_prg_ram_d  = 0;
             sel_ppu_d      = 0;
             sel_wram_d     = 0;
             sel_ctrl_d     = 0;
@@ -117,6 +132,7 @@ pub module bus_cpu (
         } else if !stall {
             oamdma_write_d = cpubus.wen && sel_oamdma;
             sel_prom_d     = cpubus.ren && sel_prom && !dma_busy;
+            sel_prg_ram_d  = prg_ram_bus.ren;
             sel_ppu_d      = cpubus.ren && sel_ppu && !dma_busy;
             sel_wram_d     = cpubus.ren && sel_wram && !dma_busy;
             sel_ctrl_d     = cpubus.ren && sel_ctrl && !dma_busy;
@@ -124,9 +140,12 @@ pub module bus_cpu (
         }
     }
 
+    // 選択された接続先からCPUへ読み出しデータを返す。
     always_comb {
         if (sel_prom_d) {
             cpubus.rdata = prombus.rdata;
+        } else if (sel_prg_ram_d) {
+            cpubus.rdata = prg_ram_bus.rdata;
         } else if (sel_ppu_d) {
             cpubus.rdata = cpu_ppubus.rdata;
         } else if (sel_ctrl_d) {

@@ -9,6 +9,7 @@ PRG_HEX        := $(ROM)_prg.hex
 CHR_HEX        := $(ROM)_chr.hex
 VERILATOR_FLAGS := -Wall --trace-fst --Wno-fatal -GPROM_PATH=\"$(PRG_HEX)\" -GCROM_PATH=\"$(CHR_HEX)\" -GENABLE_APU=$(ENABLE_APU)
 VERILATOR_FAST_FLAGS := -O3 --x-assign fast --x-initial fast --no-assert
+MAPPER_MMC3 = $(shell python3 -c 'import sys; h=open(sys.argv[1], "rb").read(16); print(int((h[6] >> 4 | h[7] & 240) == 4))' "$(NES_ROM)")
 VERILATOR_COMPILE_FLAGS := --output-split 20000 --output-split-cfuncs 20000
 
 RTL_DIR  := target
@@ -131,13 +132,13 @@ $(PRG_HEX) $(CHR_HEX): $(NES_ROM) nes2hex.py
 	./nes2hex.py $(NES_ROM)
 
 build: veryl-build rom
-	$(VERILATOR) $(VERILATOR_FLAGS) $(VERILATOR_COMPILE_FLAGS) \
+	$(VERILATOR) $(VERILATOR_FLAGS) -GMAPPER_MMC3=$(MAPPER_MMC3) $(VERILATOR_COMPILE_FLAGS) \
 		--cc \
 		-f $(VERYL_PROJ).f \
 		--top-module $(TOP) \
 		--exe $(TB_CPP) \
 		-I$(RTL_DIR) \
-		-CFLAGS "-std=c++17 $(SDL_CFLAGS) $(SDL_IMAGE_CFLAGS)" \
+		-CFLAGS "-std=c++17 -DMAPPER_MMC3=$(MAPPER_MMC3) $(SDL_CFLAGS) $(SDL_IMAGE_CFLAGS)" \
 		-LDFLAGS "$(SDL_LDFLAGS) $(SDL_IMAGE_LDFLAGS)"
 
 	$(MAKE) -j$(JOBS) -C obj_dir -f V$(TOP).mk OPT_FAST="$(OPT_FAST)"
@@ -146,14 +147,14 @@ run: build
 	./obj_dir/V$(TOP) $(ARGS)
 
 fast-build: veryl-build rom
-	$(VERILATOR) $(filter-out --trace-fst,$(VERILATOR_FLAGS)) $(VERILATOR_FAST_FLAGS) $(VERILATOR_COMPILE_FLAGS) \
+	$(VERILATOR) $(filter-out --trace-fst,$(VERILATOR_FLAGS)) -GMAPPER_MMC3=$(MAPPER_MMC3) $(VERILATOR_FAST_FLAGS) $(VERILATOR_COMPILE_FLAGS) \
 		--cc \
 		--Mdir obj_dir_fast \
 		-f $(VERYL_PROJ).f \
 		--top-module $(TOP) \
 		--exe $(TB_CPP) \
 		-I$(RTL_DIR) \
-		-CFLAGS "-std=c++17 $(SDL_CFLAGS) $(SDL_IMAGE_CFLAGS)" \
+		-CFLAGS "-std=c++17 -DMAPPER_MMC3=$(MAPPER_MMC3) $(SDL_CFLAGS) $(SDL_IMAGE_CFLAGS)" \
 		-LDFLAGS "$(SDL_LDFLAGS) $(SDL_IMAGE_LDFLAGS)"
 
 	$(MAKE) -j$(JOBS) -C obj_dir_fast -f V$(TOP).mk OPT_FAST="$(OPT_FAST)"

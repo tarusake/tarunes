@@ -32,6 +32,7 @@ pub module top #(
     param ENABLE_APU   : bbool  = false,
     param I2S_TEST_TONE: bbool  = false,
     param USE_CARTRIDGE: bbool  = false,
+    param MAPPER_MMC3  : bbool  = false,
 ) (
     clk                     : input  clock    ,
     rst                     : input  reset    ,
@@ -87,18 +88,23 @@ pub module top #(
     inst ctrlbus    : bus_if::<8, 1>;
     inst wrambus    : bus_if::<8, 11>;
     inst prombus    : bus_if::<8, 15>;
+    inst prg_ram_bus: bus_if::<8, 13>;
     inst dma_ppubus : bus_if::<8, 3>;
     inst dma_wrambus: bus_if::<8, 11>;
-    var nmi_n              : logic           ;
-    var ctrl_sel           : logic           ;
-    var dma_busy           : logic           ;
-    var dma_start          : logic           ;
-    var dma_page           : logic<8>        ;
-    var cpu_halt           : logic           ;
-    var core_stall         : logic           ;
-    var apu_stall          : logic           ;
-    var ppu_frame_wait     : logic           ;
-    var audio_sample_raw   : logic<8>        ;
+    var nmi_n                : logic   ;
+    var irq_n                : logic   ;
+    var mirroring_horizontal : logic   ;
+    var prg_ram_enable       : logic   ;
+    var prg_ram_write_protect: logic   ;
+    var ctrl_sel             : logic   ;
+    var dma_busy             : logic   ;
+    var dma_start            : logic   ;
+    var dma_page             : logic<8>;
+    var cpu_halt             : logic   ;
+    var core_stall           : logic   ;
+    var apu_stall            : logic   ;
+    var ppu_frame_wait       : logic   ;
+    var audio_sample_raw     : logic<8>;
     // 音声FIFOはGowin EDAにBRAMとして推論させる。
     // RAM読み出し先audio_play_sampleをif_resetでも代入すると推論形から外れ、
     // Gowinの合成器がSegmentation faultで停止するため、初期値はinitialで与える。
@@ -137,6 +143,7 @@ pub module top #(
         rst           : rst           ,
         stall         : core_stall    ,
         nmi_n         : nmi_n         ,
+        irq_n         : irq_n         ,
         halt          : cpu_halt      ,
         debug_pc      : debug_cpu_pc  ,
         logic_analizer: logic_analizer,
@@ -151,22 +158,25 @@ pub module top #(
     );
 
     inst ubus_cpu: bus_cpu (
-        clk          : clk          ,
-        rst          : rst          ,
-        stall        : core_stall   ,
-        dma_busy     : dma_busy     ,
-        dma_start    : dma_start    ,
-        dma_page     : dma_page     ,
-        cpu_halt     : cpu_halt     ,
-        prom_selected: prom_selected,
-        cpubus       : cpubus       ,
-        cpu_ppubus   : cpu_ppubus   ,
-        dma_ppubus   : dma_ppubus   ,
-        apubus       : apubus       ,
-        ctrlbus      : ctrlbus      ,
-        dma_wrambus  : dma_wrambus  ,
-        prombus      : prombus      ,
-        wrambus      : wrambus      ,
+        clk                  : clk                  ,
+        rst                  : rst                  ,
+        stall                : core_stall           ,
+        dma_busy             : dma_busy             ,
+        prg_ram_enable       : prg_ram_enable       ,
+        prg_ram_write_protect: prg_ram_write_protect,
+        dma_start            : dma_start            ,
+        dma_page             : dma_page             ,
+        cpu_halt             : cpu_halt             ,
+        prom_selected        : prom_selected        ,
+        cpubus               : cpubus               ,
+        cpu_ppubus           : cpu_ppubus           ,
+        dma_ppubus           : dma_ppubus           ,
+        apubus               : apubus               ,
+        ctrlbus              : ctrlbus              ,
+        dma_wrambus          : dma_wrambus          ,
+        prombus              : prombus              ,
+        prg_ram_bus          : prg_ram_bus          ,
+        wrambus              : wrambus              ,
     );
 
     inst oam_dma_inst: oam_dma (
@@ -308,13 +318,14 @@ pub module top #(
     );
 
     inst ubus_ppu: bus_ppu (
-        clk          : clk          ,
-        rst          : rst          ,
-        stall        : core_stall   ,
-        crom_selected: crom_selected,
-        ppubus       : ppubus       ,
-        crombus      : crombus      ,
-        vrambus      : vrambus      ,
+        clk                 : clk                 ,
+        rst                 : rst                 ,
+        stall               : core_stall          ,
+        mirroring_horizontal: mirroring_horizontal,
+        crom_selected       : crom_selected       ,
+        ppubus              : ppubus              ,
+        crombus             : crombus             ,
+        vrambus             : vrambus             ,
     );
 
     inst vram: memory::<8, 11> (
@@ -325,6 +336,11 @@ pub module top #(
     );
 
     if (USE_CARTRIDGE) :g_cartridge {
+        assign prg_ram_enable        = 0;
+        assign prg_ram_write_protect = 0;
+        assign prg_ram_bus.rdata     = 0;
+        assign irq_n                 = 1;
+        assign mirroring_horizontal  = 0;
         inst cartridge_inst: cartridge_bus (
             clk         : clk              ,
             rst         : rst              ,
@@ -347,7 +363,73 @@ pub module top #(
             ppu_rd_n    : cart_ppu_rd_n    ,
             ppu_wr_n    : cart_ppu_wr_n    ,
         );
+    } else if (MAPPER_MMC3) :g_mmc3 {
+        inst prg_rom_bus: bus_if::<8, 18>;
+        inst chr_rom_bus: bus_if::<8, 17>;
+        var mapper_irq: logic    ;
+        var prg_addr  : logic<18>;
+        var chr_addr  : logic<17>;
+
+        inst mapper: mapper_mmc3 (
+            clk                  : clk                  ,
+            rst                  : rst                  ,
+            stall                : core_stall           ,
+            cpu_addr             : prombus.addr         ,
+            cpu_wdata            : prombus.wdata        ,
+            cpu_wen              : prombus.wen          ,
+            ppu_addr             : ppubus.addr          ,
+            prg_addr             : prg_addr             ,
+            chr_addr             : chr_addr             ,
+            mirroring_horizontal : mirroring_horizontal ,
+            irq                  : mapper_irq           ,
+            prg_ram_enable       : prg_ram_enable       ,
+            prg_ram_write_protect: prg_ram_write_protect,
+        );
+
+        assign prg_rom_bus.addr = prg_addr;
+        assign chr_rom_bus.addr = chr_addr;
+        assign irq_n            = !mapper_irq;
+
+        inst prg_ram: memory::<8, 13> (
+            clk   : clk        ,
+            rst   : rst        ,
+            stall : core_stall ,
+            membus: prg_ram_bus,
+        );
+
+        // 選択したマッパーのアドレスでROMを読み出す。
+        assign prg_rom_bus.ren   = prombus.ren;
+        assign prg_rom_bus.wen   = 0;
+        assign prg_rom_bus.wdata = 0;
+        assign prombus.rdata     = prg_rom_bus.rdata;
+        assign chr_rom_bus.ren   = crombus.ren;
+        assign chr_rom_bus.wen   = 0;
+        assign chr_rom_bus.wdata = 0;
+        assign crombus.rdata     = chr_rom_bus.rdata;
+        inst prom: read_only_memory::<8, 18> #(
+            PATH: PROM_PATH,
+        ) (
+            clk   : clk        ,
+            rst   : rst        ,
+            stall : core_stall ,
+            membus: prg_rom_bus,
+        );
+
+        inst crom: read_only_memory::<8, 17> #(
+            PATH: CROM_PATH,
+        ) (
+            clk   : clk        ,
+            rst   : rst        ,
+            stall : core_stall ,
+            membus: chr_rom_bus,
+        );
+
     } else :g_internal_rom {
+        assign prg_ram_enable        = 0;
+        assign prg_ram_write_protect = 0;
+        assign prg_ram_bus.rdata     = 0;
+        assign irq_n                 = 1;
+        assign mirroring_horizontal  = 0;
         inst prom: read_only_memory::<8, 15> #(
             PATH: PROM_PATH,
         ) (
@@ -356,7 +438,6 @@ pub module top #(
             stall : core_stall,
             membus: prombus   ,
         );
-
         inst crom: read_only_memory::<8, 13> #(
             PATH: CROM_PATH,
         ) (
@@ -365,7 +446,9 @@ pub module top #(
             stall : core_stall,
             membus: crombus   ,
         );
+    }
 
+    if (!USE_CARTRIDGE) :g_unused_cartridge {
         assign cart_cpu_addr     = 0;
         assign cart_cpu_data_o   = 0;
         assign cart_cpu_data_oe  = 0;

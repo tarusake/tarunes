@@ -102,15 +102,18 @@ pub module ppu (
     var ppu_data_read_state: ppu_data_read_state_t;
 
     // ppubus.address mux
-    var ppu_addr_cpu   : logic<14>;
-    var ppu_addr_render: logic<14>;
+    var ppu_addr_cpu         : logic<14>;
+    var ppu_addr_render      : logic<14>;
+    var bg_fetch_active      : logic    ;
+    var bg_fetch_addr        : logic<14>;
+    var bg_dummy_fetch_active: logic    ;
 
     // 実機PPUの/INTと同様に、VBlank flagとNMI enableがともに1の間Lowにする。
     assign nmi_n = !(reg_status.vblank && reg_ctrl.nmi_enable);
 
     // CPUアクセスと描画処理からPPUメモリbusの要求を選択する。
     always_comb {
-        ppubus.addr  = ppu_addr_render;
+        ppubus.addr  = if bg_fetch_active || bg_dummy_fetch_active ? bg_fetch_addr : ppu_addr_render;
         ppubus.ren   = 1;
         ppubus.wen   = 0;
         ppubus.wdata = 0;
@@ -291,6 +294,10 @@ pub module ppu (
 
             if ((reg_mask.show_background || reg_mask.show_sprites)
                 && (scanline <: VISIBLE_SCANLINES || scanline == PRE_RENDER_SCANLINE)) {
+                // スプライト取得期間中はOAMADDRを0に保つ。
+                if (cycle >= 256 && cycle <: 320) {
+                    reg_oam_addr = 0;
+                }
                 if (cycle == 255) {
                     reg_v = increment_bg_y(increment_bg_x(reg_v));
                 } else if ((cycle <: 256 || (cycle >= 320 && cycle <: 336)) && cycle[2:0] == 7) {
@@ -337,26 +344,44 @@ pub module ppu (
 
     var sprite_eval_line: logic<9>;
     assign sprite_eval_line = if (scanline == PRE_RENDER_SCANLINE) ? 0 : scanline + 1;
-
-    // キャラクタROMのアドレス
-    var chr_addr: logic<14>;
+    var sprite_eval_index: logic<6>;
+    // cycle 0で評価バッファを初期化し、cycle 1から64でOAMを順に評価する。
+    assign sprite_eval_index = cycle[5:0] - 1;
 
     var rendering_enabled: logic;
     assign rendering_enabled = reg_mask.show_background || reg_mask.show_sprites;
 
-    var bg_fetch_active: logic;
-    assign bg_fetch_active = rendering_enabled && (scanline <: VISIBLE_SCANLINES || scanline == PRE_RENDER_SCANLINE)
+    assign bg_fetch_active       = rendering_enabled
+        && (scanline <: VISIBLE_SCANLINES || scanline == PRE_RENDER_SCANLINE)
         && (cycle <: 256 || (cycle >= 320 && cycle <: 336));
+    assign bg_dummy_fetch_active = rendering_enabled
+        && (scanline <: VISIBLE_SCANLINES || scanline == PRE_RENDER_SCANLINE) && cycle >= 336;
 
     // Background fetch latches and shifters
-    var bg_attr_byte         : logic<8> ;
+    var bg_tile_id           : logic<8> ;
+    var bg_chr_addr          : logic<14>;
     var bg_pattern_low_latch : logic<8> ;
-    var bg_pattern_high_latch: logic<8> ;
     var bg_palette_latch     : logic<2> ;
     var bg_pattern_shift_low : logic<16>;
     var bg_pattern_shift_high: logic<16>;
     var bg_attr_shift_low    : logic<16>;
     var bg_attr_shift_high   : logic<16>;
+
+    assign bg_chr_addr = {1'b0, reg_ctrl.background_pattern_table, bg_tile_id, 1'b0, reg_v[14:12]};
+
+    // 背景タイルの4種類の読み出しアドレスを2ドットずつ出力する。
+    always_comb {
+        if (bg_dummy_fetch_active) {
+            bg_fetch_addr = bg_nt_addr(reg_v);
+        } else {
+            case (cycle[2:1]) {
+                0      : bg_fetch_addr = bg_nt_addr(reg_v);
+                1      : bg_fetch_addr = bg_attr_addr(reg_v);
+                2      : bg_fetch_addr = bg_chr_addr;
+                default: bg_fetch_addr = bg_chr_addr + 8;
+            }
+        }
+    }
 
     // Sprite fetch buffer for the next visible scanline
     var sprite_valid       : logic    [8];
@@ -400,18 +425,16 @@ pub module ppu (
 
     // 走査線評価中に9個目のスプライトを見つけたサイクルだけ通知する。
     always_comb {
-        sprite_overflow_hit = rendering_enabled && visible && cycle <: 64 && sprite_eval_line <: 240
-            && eval_sprite_count >= 8 && sprite_on_line(sprite_eval_line, oam[cycle[5:0]].y, reg_ctrl.sprite_size);
+        sprite_overflow_hit = rendering_enabled && visible && cycle >= 1 && cycle <= 64 && sprite_eval_line <: 240
+            && eval_sprite_count >= 8 && sprite_on_line(sprite_eval_line, oam[sprite_eval_index].y, reg_ctrl.sprite_size);
     }
 
     // 背景とスプライトを評価し、VRAMとCHRから描画データを取得する。
     always_ff {
         if_reset {
             ppu_addr_render       = 0;
-            chr_addr              = 0;
-            bg_attr_byte          = 0;
+            bg_tile_id            = 0;
             bg_pattern_low_latch  = 0;
-            bg_pattern_high_latch = 0;
             bg_palette_latch      = 0;
             bg_pattern_shift_low  = 0;
             bg_pattern_shift_high = 0;
@@ -443,49 +466,39 @@ pub module ppu (
                 }
 
                 case (cycle[2:0]) {
-                    0: {
-                        ppu_addr_render = bg_nt_addr(reg_v);
-                    }
                     1: {
-                        ppu_addr_render = bg_attr_addr(reg_v);
-                    }
-                    2: {
-                        let tile_id        : logic<8>  = ppubus.rdata;
-                        let bg_pattern_base: logic<14> = if reg_ctrl.background_pattern_table ? 14'h1000 : 14'h0000;
-                        ppu_addr_render = bg_pattern_base + tile_id * 16 + reg_v[14:12];
-                        chr_addr        = bg_pattern_base + tile_id * 16 + reg_v[14:12];
+                        bg_tile_id = ppubus.rdata;
                     }
                     3: {
-                        bg_attr_byte    = ppubus.rdata;
-                        ppu_addr_render = chr_addr + 8;
-                    }
-                    4: {
-                        bg_pattern_low_latch = ppubus.rdata;
                         case ({reg_v[6], reg_v[1]}) {
                             2'b00: {
-                                bg_palette_latch = bg_attr_byte[1:0];
+                                bg_palette_latch = ppubus.rdata[1:0];
                             }
                             2'b01: {
-                                bg_palette_latch = bg_attr_byte[3:2];
+                                bg_palette_latch = ppubus.rdata[3:2];
                             }
                             2'b10: {
-                                bg_palette_latch = bg_attr_byte[5:4];
+                                bg_palette_latch = ppubus.rdata[5:4];
                             }
                             default: {
-                                bg_palette_latch = bg_attr_byte[7:6];
+                                bg_palette_latch = ppubus.rdata[7:6];
                             }
                         }
                     }
                     5: {
-                        bg_pattern_high_latch = ppubus.rdata;
+                        bg_pattern_low_latch = ppubus.rdata;
                     }
                     7: {
                         bg_pattern_shift_low  = {bg_pattern_shift_low[14:7], bg_pattern_low_latch};
-                        bg_pattern_shift_high = {bg_pattern_shift_high[14:7], bg_pattern_high_latch};
+                        bg_pattern_shift_high = {bg_pattern_shift_high[14:7], ppubus.rdata};
                         bg_attr_shift_low     = {bg_attr_shift_low[14:7], bg_palette_latch[0] repeat 8};
                         bg_attr_shift_high    = {bg_attr_shift_high[14:7], bg_palette_latch[1] repeat 8};
                     }
                 }
+            } else if (rendering_enabled && (scanline <: VISIBLE_SCANLINES || scanline == PRE_RENDER_SCANLINE)
+                && (cycle == 336 || cycle == 338)) {
+                // 次の走査線に入る前にダミーネームテーブルを2回読み出す。
+                ppu_addr_render = bg_nt_addr(reg_v);
             }
 
             if (visible) {
@@ -499,8 +512,8 @@ pub module ppu (
                     eval_sprite_count   = 0;
                 }
 
-                if (rendering_enabled && cycle <: 64 && sprite_eval_line <: 240) {
-                    let oam_index      : logic<6> = cycle[5:0];
+                if (rendering_enabled && cycle >= 1 && cycle <= 64 && sprite_eval_line <: 240) {
+                    let oam_index      : logic<6> = sprite_eval_index;
                     let sprite_oam_y   : logic<8> = oam[oam_index].y;
                     let sprite_oam_attr: logic<8> = oam[oam_index].attr;
 
@@ -523,6 +536,9 @@ pub module ppu (
                 }
 
             } else if (cycle == 256) {
+                if (rendering_enabled && (scanline <: VISIBLE_SCANLINES || scanline == PRE_RENDER_SCANLINE)) {
+                    ppu_addr_render = bg_nt_addr(reg_v);
+                }
                 sprite_valid        = '{default: 0};
                 sprite_x            = '{default: 0};
                 sprite_tile         = '{default: 0};
@@ -539,35 +555,43 @@ pub module ppu (
                 sprite_row          = eval_sprite_row;
                 sprite_is_zero      = eval_sprite_is_zero;
                 sprite_eval_count   = eval_sprite_count;
-            } else if (cycle >= 257 && cycle <: 289) {
-                let sprite_fetch_cycle: logic<9> = cycle - 257;
-                let sprite_fetch_slot : logic<3> = sprite_fetch_cycle[4:2];
-                let sprite_fetch_phase: logic<2> = sprite_fetch_cycle[1:0];
+            } else if (rendering_enabled && (scanline <: VISIBLE_SCANLINES || scanline == PRE_RENDER_SCANLINE) && cycle
+                >= 257 && cycle <: 320) {
+                let sprite_fetch_cycle: logic<9> = cycle - 256;
+                let sprite_fetch_slot : logic<3> = sprite_fetch_cycle[5:3];
+                let sprite_fetch_phase: logic<3> = sprite_fetch_cycle[2:0];
+                // 空きスプライト枠ではダミーのタイル$FFを読み出す。
+                let fetch_tile: logic<8> = if sprite_valid[sprite_fetch_slot] ? sprite_tile[sprite_fetch_slot] : 8'hFF;
                 // 8x16ではtile番号bit 0がCHR bankを選び、上下8行で偶数・奇数tileを使う。
                 let sprite_chr_addr: logic<14> = if reg_ctrl.sprite_size ?
-                    {
-                        1'b0, sprite_tile[sprite_fetch_slot][0], sprite_tile[sprite_fetch_slot][7:1],
-                        sprite_row[sprite_fetch_slot][3], 1'b0, sprite_row[sprite_fetch_slot][2:0]
-                    }
+                    {1'b0, fetch_tile[0], fetch_tile[7:1], sprite_row[sprite_fetch_slot][3], 1'b0, sprite_row[sprite_fetch_slot][2:0]}
                 :
-                    (if reg_ctrl.sprite_pattern_table ? 14'h1000 : 14'h0000) + sprite_tile[sprite_fetch_slot] * 16
-                        + sprite_row[sprite_fetch_slot]
+                    (if reg_ctrl.sprite_pattern_table ? 14'h1000 : 14'h0000) + fetch_tile * 16 + sprite_row[sprite_fetch_slot]
                 ;
 
                 case (sprite_fetch_phase) {
                     0: {
-                        ppu_addr_render = sprite_chr_addr;
-                    }
-                    1: {
-                        ppu_addr_render = sprite_chr_addr + 8;
+                        // スプライト取得前のダミーネームテーブル読み出し。
+                        ppu_addr_render = bg_nt_addr(reg_v);
                     }
                     2: {
-                        sprite_pattern_low[sprite_fetch_slot] = ppubus.rdata;
+                        ppu_addr_render = bg_nt_addr(reg_v);
                     }
-                    3: {
-                        sprite_pattern_high[sprite_fetch_slot] = ppubus.rdata;
+                    4: {
+                        ppu_addr_render = sprite_chr_addr;
+                    }
+                    6: {
+                        sprite_pattern_low[sprite_fetch_slot] = ppubus.rdata;
+                        ppu_addr_render                       = sprite_chr_addr + 8;
                     }
                 }
+            }
+
+            // 上位パターンの応答は次の枠の先頭で受け取る。
+            if (rendering_enabled && (scanline <: VISIBLE_SCANLINES || scanline == PRE_RENDER_SCANLINE) && cycle >= 264
+                && cycle <= 320 && cycle[2:0] == 0) {
+                let completed_slot                     : logic<3> = (cycle - 264) >> 3;
+                sprite_pattern_high[completed_slot] = ppubus.rdata;
             }
         }
     }
@@ -603,10 +627,8 @@ pub module ppu (
     assign bg_visible        = reg_mask.show_background && (reg_mask.show_background_left || !(cycle <: 8));
     assign bg_pixel_visible  = bg_visible && color_2bit != 0;
     assign sprite_visible    = reg_mask.show_sprites && (reg_mask.show_sprites_left || !(cycle <: 8));
-    // SMBは画面途中のスクロール変更前にsprite zero hitを待つ。
-    // 背景fetchを簡略化しているため、実際の背景pixelとの衝突だけで判定すると
-    // 横スクロール時の分割位置を逃すことがある。
-    assign sprite_zero_hit = visible && cycle != 255 && bg_visible && sprite_zero_pixel;
+    // 不透明な背景とスプライト0が重なったときだけヒットを通知する。
+    assign sprite_zero_hit = visible && cycle != 255 && bg_pixel_visible && sprite_zero_pixel;
 
     // OAM順で最初に見つかった不透明なスプライトpixelを選択する。
     always_comb {

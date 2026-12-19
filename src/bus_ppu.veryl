@@ -16,13 +16,14 @@
 /// ], head: {text: 'PPU読出：アドレスフェーズと応答フェーズ'}}
 /// ```
 pub module bus_ppu (
-    clk          : input   clock                  ,
-    rst          : input   reset                  ,
-    stall        : input   logic                  ,
-    crom_selected: output  logic                  ,
-    ppubus       : modport bus_if::<8, 14>::slave ,
-    crombus      : modport bus_if::<8, 13>::master,
-    vrambus      : modport bus_if::<8, 11>::master,
+    clk                 : input   clock                  ,
+    rst                 : input   reset                  ,
+    stall               : input   logic                  ,
+    mirroring_horizontal: input   logic                  ,
+    crom_selected       : output  logic                  ,
+    ppubus              : modport bus_if::<8, 14>::slave ,
+    crombus             : modport bus_if::<8, 13>::master,
+    vrambus             : modport bus_if::<8, 11>::master,
 ) {
 
     var sel_crom: logic;
@@ -35,7 +36,12 @@ pub module bus_ppu (
 
     // address assign
     assign crombus.addr = if sel_crom ? ppubus.addr : 0;
-    assign vrambus.addr = if sel_vram ? ppubus.addr : 0;
+    // 垂直ミラーではA10、水平ミラーではA11をCIRAMのA10へ接続する。
+    assign vrambus.addr = if sel_vram ?
+        {if mirroring_horizontal ? ppubus.addr[11] : ppubus.addr[10], ppubus.addr[9:0],}
+    :
+        0
+    ;
 
     // Write bus assign
     assign vrambus.wdata = if sel_vram ? ppubus.wdata : 0;
@@ -52,6 +58,7 @@ pub module bus_ppu (
     var sel_crom_d: logic;
     var sel_vram_d: logic;
 
+    // 読み出し要求の接続先を応答サイクルまで保持する。
     always_ff {
         if_reset {
             sel_crom_d = 0;
@@ -62,6 +69,7 @@ pub module bus_ppu (
         }
     }
 
+    // 保持した接続先からPPUへ読み出しデータを返す。
     always_comb {
         if (sel_crom_d) {
             ppubus.rdata = crombus.rdata;

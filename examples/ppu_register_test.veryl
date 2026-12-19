@@ -4,6 +4,9 @@ module test_ppu_register_access {
     inst rst: $tb::reset_gen ( clk );
 
     var frame_sync              : logic   ;
+    var bg_fetch_test           : logic   ;
+    var sprite_hit_test         : logic   ;
+    var bg_opaque               : logic   ;
     var scanline                : logic<9>;
     var cycle                   : logic<9>;
     var pixel_index             : logic<6>;
@@ -49,10 +52,26 @@ module test_ppu_register_access {
         if_reset {
             ppubus.rdata = 0;
         } else if ppubus.ren {
-            case ppubus.addr {
-                14'h2F00: ppubus.rdata = 8'hA5;
-                14'h2000: ppubus.rdata = 8'h5A;
-                default : ppubus.rdata = 0;
+            if (sprite_hit_test) {
+                if (ppubus.addr[13]) {
+                    ppubus.rdata = 0;
+                } else {
+                    ppubus.rdata = if !ppubus.addr[3] && (ppubus.addr[12] || bg_opaque) ? 8'hFF : 0;
+                }
+            } else if (bg_fetch_test) {
+                if (ppubus.addr[13]) {
+                    ppubus.rdata = if ppubus.addr[9:6] == 15 ? 8'hAA : 8'h03;
+                } else {
+                    ppubus.rdata = if ppubus.addr[3] ? 8'h69 : 8'h96;
+                }
+            } else {
+                case ppubus.addr {
+                    14'h2F00: ppubus.rdata = 8'hA5;
+                    14'h2000: ppubus.rdata = 8'h5A;
+                    14'h1036: ppubus.rdata = 8'h96;
+                    14'h103E: ppubus.rdata = 8'h69;
+                    default : ppubus.rdata = 0;
+                }
             }
         }
     }
@@ -88,11 +107,14 @@ module test_ppu_register_access {
     }
 
     initial {
-        frame_sync   = 0;
-        cpubus.addr  = 0;
-        cpubus.ren   = 0;
-        cpubus.wen   = 0;
-        cpubus.wdata = 0;
+        frame_sync    = 0;
+        bg_fetch_test = 0;
+        sprite_hit_test = 0;
+        bg_opaque = 0;
+        cpubus.addr   = 0;
+        cpubus.ren    = 0;
+        cpubus.wen    = 0;
+        cpubus.wdata  = 0;
 
         rst.assert();
 
@@ -200,8 +222,98 @@ module test_ppu_register_access {
         $assert(dut.eval_sprite_row[0] == 4'd14);
 
         // 8x16の下半分は奇数tile側となり、tile番号bit 0で選んだbank 1を参照する。
-        clk.next(240);
+        clk.next(243);
         $assert(dut.ppu_addr_render == 14'h1036);
+        clk.next(2);
+        $assert(dut.ppu_addr_render == 14'h103E);
+        $assert(dut.sprite_pattern_low[0] == 8'h96);
+        clk.next(2);
+        $assert(dut.sprite_pattern_high[0] == 8'h69);
+        $assert(dut.ppu_addr_render[13:12] == 2'b10);
+
+        // 空きスプライト枠の8x16読み出しはタイル$FFのCHR bank 1を参照する。
+        write_register(3'h1, 8'h00);
+        for i in 0..9 {
+            write_register(3'h3, i * 4);
+            write_register(3'h4, 8'hFF);
+        }
+        write_register(3'h1, 8'h10);
+        clk.next(341 * 2);
+        clk.next(341 + 261 - cycle);
+        $assert(!dut.sprite_valid[0]);
+        $assert(dut.ppu_addr_render[12]);
+        $assert(dut.ppu_addr_render[11:5] == 7'h7F);
+
+        // 背景の先読み後、走査線末尾ではネームテーブルアドレスを出力する。
+        clk.next(336 - cycle);
+        $assert(ppubus.addr[13:12] == 2'b10);
+        clk.next(2);
+        $assert(ppubus.addr[13:12] == 2'b10);
+
+        // 描画中のスプライト取得期間にOAMADDRは0へ戻る。
+        write_register(3'h3, 8'h80);
+        $assert(dut.reg_oam_addr == 8'h80);
+        clk.next(341 + 257 - cycle);
+        $assert(dut.reg_oam_addr == 0);
+        write_register(3'h3, 8'h40);
+        $assert(dut.reg_oam_addr == 0);
+
+        // VBlank中は保持し、プリレンダー走査線でも取得期間にクリアする。
+        clk.next((241 - scanline) * 341 + 10 - cycle);
+        write_register(3'h3, 8'h20);
+        $assert(dut.reg_oam_addr == 8'h20);
+        clk.next(20 * 341 + 257 - cycle);
+        $assert(dut.reg_oam_addr == 0);
+
+        // 背景フェッチは2ドットずつアドレスを保持し、8ドットでタイルを取り込む。
+        rst.assert();
+        bg_fetch_test = 1;
+        write_register(3'h0, 8'h10);
+        write_register(3'h1, 8'h08);
+        clk.next(8 - cycle[2:0]);
+        $assert(ppubus.addr[13:12] == 2'b10);
+        clk.next();
+        $assert(ppubus.addr[13:12] == 2'b10);
+        clk.next();
+        $assert(ppubus.addr[9:6] == 15);
+        clk.next();
+        $assert(ppubus.addr[9:6] == 15);
+        clk.next();
+        $assert(ppubus.addr == 14'h1030);
+        clk.next();
+        $assert(ppubus.addr == 14'h1030);
+        clk.next();
+        $assert(ppubus.addr == 14'h1038);
+        clk.next();
+        $assert(ppubus.addr == 14'h1038);
+        clk.next();
+        $assert(dut.bg_pattern_shift_low[7:0] == 8'h96);
+        $assert(dut.bg_pattern_shift_high[7:0] == 8'h69);
+        $assert(dut.bg_attr_shift_high[7:0] == 8'hFF);
+        $assert(dut.bg_attr_shift_low[7:0] == 0);
+
+        // 連続する走査線で評価バッファの初期化後にスプライト0を選択する。
+        rst.assert();
+        bg_fetch_test = 0;
+        sprite_hit_test = 1;
+        write_register(3'h0, 8'h08);
+        write_register(3'h3, 8'h00);
+        write_register(3'h4, 8'h00);
+        write_register(3'h4, 8'h01);
+        write_register(3'h4, 8'h00);
+        write_register(3'h4, 8'h10);
+        write_register(3'h1, 8'h1E);
+        clk.next(2 * 341 + 16 - cycle);
+        $assert(dut.sprite_zero_pixel);
+        $assert(!dut.bg_pixel_visible);
+        clk.next(8);
+        $assert(!dut.reg_status.sprite0_hit);
+        bg_opaque = 1;
+        clk.next(333);
+        $assert(dut.sprite_zero_pixel);
+        $assert(dut.bg_pixel_visible);
+        clk.next(8);
+        $assert(dut.reg_status.sprite0_hit);
 
         $finish();
     }

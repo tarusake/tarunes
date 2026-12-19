@@ -1,0 +1,207 @@
+#[test(test_mapper_mmc3_bank_mapping)]
+module test_mapper_mmc3_bank_mapping {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    var stall                : logic    ;
+    var cpu_addr             : logic<15>;
+    var cpu_wdata            : logic<8> ;
+    var cpu_wen              : logic    ;
+    var ppu_addr             : logic<14>;
+    var prg_addr             : logic<18>;
+    var chr_addr             : logic<17>;
+    var mirroring_horizontal : logic    ;
+    var irq                  : logic    ;
+    var prg_ram_enable       : logic    ;
+    var prg_ram_write_protect: logic    ;
+
+    inst dut: mapper_mmc3 (
+        clk                  : clk                  ,
+        rst                  : rst                  ,
+        stall                : stall                ,
+        cpu_addr             : cpu_addr             ,
+        cpu_wdata            : cpu_wdata            ,
+        cpu_wen              : cpu_wen              ,
+        ppu_addr             : ppu_addr             ,
+        prg_addr             : prg_addr             ,
+        chr_addr             : chr_addr             ,
+        mirroring_horizontal : mirroring_horizontal ,
+        irq                  : irq                  ,
+        prg_ram_enable       : prg_ram_enable       ,
+        prg_ram_write_protect: prg_ram_write_protect,
+    );
+
+    function write_mapper (
+        addr: input logic<15>,
+        data: input logic<8> ,
+    ) {
+        cpu_addr  = addr;
+        cpu_wdata = data;
+        cpu_wen   = 1;
+        clk.next();
+        cpu_wen = 0;
+        clk.next();
+    }
+
+    function clock_irq () {
+        ppu_addr = 0;
+        clk.next(9);
+        ppu_addr = 14'h1000;
+        clk.next();
+    }
+
+    initial {
+        stall     = 0;
+        cpu_addr  = 0;
+        cpu_wdata = 0;
+        cpu_wen   = 0;
+        ppu_addr  = 0;
+        rst.assert();
+
+        // reset直後は末尾2bankを`$C000-$FFFF`へ固定する。
+        cpu_addr = 15'h0000;
+        $assert(prg_addr == 18'h00000);
+        cpu_addr = 15'h4000;
+        $assert(prg_addr == 18'h3C000);
+        cpu_addr = 15'h6000;
+        $assert(prg_addr == 18'h3E000);
+
+        // R6/R7とPRG modeに従って可変bankと固定bankを入れ替える。
+        write_mapper(15'h0000, 8'h06);
+        write_mapper(15'h0001, 8'h03);
+        write_mapper(15'h0000, 8'h47);
+        write_mapper(15'h0001, 8'h05);
+        cpu_addr = 15'h0000;
+        $assert(prg_addr == 18'h3C000);
+        cpu_addr = 15'h2000;
+        $assert(prg_addr == 18'h0A000);
+        cpu_addr = 15'h4000;
+        $assert(prg_addr == 18'h06000);
+
+        // 2 KiB CHR bankの下位bitを無視し、通常配置と反転配置を切り替える。
+        write_mapper(15'h0000, 8'h00);
+        write_mapper(15'h0001, 8'h05);
+        write_mapper(15'h0000, 8'h01);
+        write_mapper(15'h0001, 8'h09);
+        write_mapper(15'h0000, 8'h02);
+        write_mapper(15'h0001, 8'h0C);
+        ppu_addr = 14'h0000;
+        $assert(chr_addr == 17'h01000);
+        ppu_addr = 14'h0400;
+        $assert(chr_addr == 17'h01400);
+        ppu_addr = 14'h0800;
+        $assert(chr_addr == 17'h02000);
+        ppu_addr = 14'h1000;
+        $assert(chr_addr == 17'h03000);
+
+        write_mapper(15'h0000, 8'h82);
+        ppu_addr = 14'h0000;
+        $assert(chr_addr == 17'h03000);
+        ppu_addr = 14'h1000;
+        $assert(chr_addr == 17'h01000);
+
+        // `$A000`偶数書き込みのbit 0でnametable mirroringを切り替える。
+        $assert(!mirroring_horizontal);
+
+        // PRG RAMの有効化と書き込み保護を切り替える。
+        $assert(!prg_ram_enable);
+        write_mapper(15'h2001, 8'h80);
+        $assert(prg_ram_enable && !prg_ram_write_protect);
+        write_mapper(15'h2001, 8'hC0);
+        $assert(prg_ram_enable && prg_ram_write_protect);
+        write_mapper(15'h2001, 8'h00);
+        $assert(!prg_ram_enable);
+        write_mapper(15'h2000, 8'h01);
+        $assert(mirroring_horizontal);
+        write_mapper(15'h2000, 8'h00);
+        $assert(!mirroring_horizontal);
+
+        // IRQ latch=2をreloadし、3回目のカウントでIRQを立てる。
+        write_mapper(15'h4000, 8'h02);
+        write_mapper(15'h4001, 8'h00);
+        write_mapper(15'h6001, 8'h00);
+        clock_irq();
+        $assert(!irq);
+        // 短いLow期間とHighの継続ではカウントしない。
+        ppu_addr = 0;
+        clk.next();
+        ppu_addr = 14'h1000;
+        for i in 0..10 {
+            clk.next();
+        }
+        $assert(!irq);
+        clock_irq();
+        $assert(!irq);
+        clock_irq();
+        $assert(irq);
+
+        // `$E000`でIRQを解除・禁止し、`$E001`で再び許可する。
+        write_mapper(15'h6000, 8'h00);
+        $assert(!irq);
+        clock_irq();
+        clock_irq();
+        clock_irq();
+        $assert(!irq);
+        write_mapper(15'h6001, 8'h00);
+        write_mapper(15'h4001, 8'h00);
+        clock_irq();
+        clock_irq();
+        clock_irq();
+        $assert(irq);
+
+        // IRQ禁止書き込みとA12が重なってもカウンタは進み、IRQ出力は解除する。
+        write_mapper(15'h4001, 8'h00);
+        clock_irq();
+        clock_irq();
+        $assert(dut.irq_counter == 1);
+        ppu_addr = 0;
+        clk.next(9);
+        ppu_addr = 14'h1000;
+        write_mapper(15'h6000, 8'h00);
+        $assert(dut.irq_counter == 0);
+        $assert(!irq);
+
+        // latch書き込みと同時のA12は書き込み前の値でreloadする。
+        ppu_addr = 0;
+        clk.next(9);
+        ppu_addr = 14'h1000;
+        write_mapper(15'h4000, 8'h05);
+        $assert(dut.irq_counter == 2);
+        $assert(dut.irq_latch == 5);
+
+        // reload要求がA12と重なった場合も次回のカウントに要求を残す。
+        ppu_addr = 0;
+        clk.next(9);
+        ppu_addr = 14'h1000;
+        write_mapper(15'h4001, 8'h00);
+        $assert(dut.irq_counter == 1);
+        clock_irq();
+        $assert(dut.irq_counter == 5);
+
+        // 同じ7ドットのLowでもM2との位相によってカウントの有無が変わる。
+        clk.next(3 - dut.m2_phase);
+        ppu_addr = 0;
+        clk.next(7);
+        ppu_addr = 14'h1000;
+        clk.next();
+        $assert(dut.irq_counter == 5);
+        clk.next(5 - dut.m2_phase);
+        ppu_addr = 0;
+        clk.next(7);
+        ppu_addr = 14'h1000;
+        clk.next();
+        $assert(dut.irq_counter == 4);
+
+        // フレーム待機中にM2位相やA12のLow回数を進めない。
+        stall    = 1;
+        ppu_addr = 0;
+        clk.next(12);
+        $assert(dut.a12_low_count == 0);
+        stall    = 0;
+        ppu_addr = 14'h1000;
+        clk.next();
+        $assert(dut.irq_counter == 4);
+
+        $finish();
+    }
+}

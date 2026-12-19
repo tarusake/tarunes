@@ -412,13 +412,35 @@ private:
         return state < names.size() ? names[state] : "Unknown";
     }
 
+    uint8_t readPrgByte(Vtarunes_top___024root* root, uint16_t addr) const {
+#if MAPPER_MMC3
+        const auto& banks = root->tarunes_top__DOT__g_mmc3__DOT__mapper__DOT__bank_register;
+        const bool mode = root->tarunes_top__DOT__g_mmc3__DOT__mapper__DOT__prg_mode;
+        unsigned bank;
+        switch ((addr >> 13) & 3) {
+            case 0: bank = mode ? 30 : banks[6] & 31; break;
+            case 1: bank = banks[7] & 31; break;
+            case 2: bank = mode ? banks[6] & 31 : 30; break;
+            default: bank = 31; break;
+        }
+        return root->tarunes_top__DOT__g_mmc3__DOT__prom__DOT__mem[(bank << 13) | (addr & 0x1fff)];
+#else
+        return root->tarunes_top__DOT__g_internal_rom__DOT__prom__DOT__mem[addr & 0x7fff];
+#endif
+    }
+
     uint8_t readByte(Vtarunes_top___024root* root, uint16_t addr) const {
         if (addr < 0x2000) {
             return root->tarunes_top__DOT__wram__DOT__mem[addr & 0x07ff];
         }
         if (addr >= 0x8000) {
-            return root->tarunes_top__DOT__g_internal_rom__DOT__prom__DOT__mem[addr & 0x7fff];
+            return readPrgByte(root, addr);
         }
+#if MAPPER_MMC3
+        if (addr >= 0x6000 && root->tarunes_top__DOT__prg_ram_enable) {
+            return root->tarunes_top__DOT__g_mmc3__DOT__prg_ram__DOT__mem[addr & 0x1fff];
+        }
+#endif
         return 0;
     }
 
@@ -428,9 +450,15 @@ private:
             return true;
         }
         if (addr >= 0x8000) {
-            *value = root->tarunes_top__DOT__g_internal_rom__DOT__prom__DOT__mem[addr & 0x7fff];
+            *value = readPrgByte(root, addr);
             return true;
         }
+#if MAPPER_MMC3
+        if (addr >= 0x6000 && root->tarunes_top__DOT__prg_ram_enable) {
+            *value = readByte(root, addr);
+            return true;
+        }
+#endif
         if (addr == 0x2002) {
             *value = (root->scanline >= 241 && root->scanline <= 260) ? 0x80 : 0x00;
             return true;
