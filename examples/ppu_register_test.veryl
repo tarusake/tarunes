@@ -4,6 +4,7 @@ module test_ppu_register_access {
     inst rst: $tb::reset_gen ( clk );
 
     var frame_sync              : logic   ;
+    var stall                   : logic   ;
     var bg_fetch_test           : logic   ;
     var sprite_hit_test         : logic   ;
     var bg_opaque               : logic   ;
@@ -29,6 +30,7 @@ module test_ppu_register_access {
         clk                     : clk                     ,
         rst                     : rst                     ,
         frame_sync              : frame_sync              ,
+        stall                   : stall                   ,
         cpubus                  : cpubus                  ,
         ppubus                  : ppubus                  ,
         scanline                : scanline                ,
@@ -108,6 +110,7 @@ module test_ppu_register_access {
 
     initial {
         frame_sync    = 0;
+        stall = 1;
         bg_fetch_test = 0;
         sprite_hit_test = 0;
         bg_opaque = 0;
@@ -117,6 +120,11 @@ module test_ppu_register_access {
         cpubus.wdata  = 0;
 
         rst.assert();
+
+        // 外部ROM待機中は走査線・ドットとCPUレジスタ書き込みを進めない。
+        write_register(3'h0, 8'h03);
+        $assert(scanline == 0 && cycle == 0 && dut.reg_t == 0);
+        stall = 0;
 
         // PPUCTRLのネームテーブル選択はtへ反映される。
         write_register(3'h0, 8'h03);

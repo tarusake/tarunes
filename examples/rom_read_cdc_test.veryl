@@ -1,0 +1,103 @@
+#[test(test_rom_read_cdc)]
+module test_rom_read_cdc {
+    inst core_clk: $tb::clock_gen #( period: 10 );
+    inst ram_clk : $tb::clock_gen #( period: 14 );
+    inst core_rst: $tb::reset_gen (clk: core_clk);
+    inst ram_rst : $tb::reset_gen (clk: ram_clk);
+    var core_req_valid: logic    ;
+    var core_req_ready: logic    ;
+    var core_req_addr : logic<21>;
+    var core_rsp_valid: logic    ;
+    var core_rsp_data : logic<32>;
+    var ram_req_valid : logic    ;
+    var ram_req_ready : logic    ;
+    var ram_req_addr  : logic<21>;
+    var ram_rsp_valid : logic    ;
+    var ram_rsp_data  : logic<32>;
+    var allow_request : logic    ;
+    var ram_count     : logic<3> ;
+    var countdown     : logic<3> ;
+    var core_count    : logic<3> ;
+    var last_response : logic<32>;
+
+    inst dut: rom_read_cdc (
+        core_clk      : core_clk      ,
+        core_rst      : core_rst      ,
+        core_req_valid: core_req_valid,
+        core_req_ready: core_req_ready,
+        core_req_addr : core_req_addr ,
+        core_rsp_valid: core_rsp_valid,
+        core_rsp_data : core_rsp_data ,
+        ram_clk       : ram_clk       ,
+        ram_rst       : ram_rst       ,
+        ram_req_valid : ram_req_valid ,
+        ram_req_ready : ram_req_ready ,
+        ram_req_addr  : ram_req_addr  ,
+        ram_rsp_valid : ram_rsp_valid ,
+        ram_rsp_data  : ram_rsp_data  ,
+    );
+    assign ram_req_ready = allow_request && countdown == 0;
+
+    // SDRAM側は要求を受け取ったアドレスに対応するデータを遅延して返す。
+    always_ff (ram_clk, ram_rst) {
+        if_reset {
+            ram_count     = 0;
+            countdown     = 0;
+            ram_rsp_valid = 0;
+            ram_rsp_data  = 0;
+        } else {
+            ram_rsp_valid = 0;
+            if (ram_req_valid && ram_req_ready) {
+                ram_count    += 1;
+                countdown    =  5;
+                ram_rsp_data =  32'hA5000000 | ram_req_addr;
+            } else if (countdown != 0) {
+                countdown -= 1;
+                if (countdown == 1) {
+                    ram_rsp_valid = 1;
+                }
+            }
+        }
+    }
+
+    // コア側へ応答が1回ずつ到達することを記録する。
+    always_ff (core_clk, core_rst) {
+        if_reset {
+            core_count    = 0;
+            last_response = 0;
+        } else if core_rsp_valid {
+            core_count    += 1;
+            last_response =  core_rsp_data;
+        }
+    }
+
+    initial {
+        ram_rst.assert();
+        ram_clk.next(1000);
+    }
+
+    initial {
+        core_req_valid = 0;
+        core_req_addr  = 0;
+        allow_request  = 0;
+        core_rst.assert();
+        core_clk.next(4);
+        core_req_valid = 1;
+        core_req_addr  = 21'h12345;
+        core_clk.next();
+        core_req_valid = 0;
+        core_req_addr  = 0;
+        core_clk.next(12);
+        $assert(!core_req_ready && ram_req_valid && ram_req_addr == 21'h12345 && ram_count == 0);
+        allow_request = 1;
+        core_clk.next(30);
+        $assert(core_req_ready && core_count == 1 && ram_count == 1 && last_response == 32'hA5012345);
+        core_req_valid = 1;
+        core_req_addr  = 21'h1FFFFF;
+        core_clk.next();
+        core_req_valid = 0;
+        core_clk.next(30);
+        $assert(core_req_ready && core_count == 2 && ram_count == 2 && last_response == 32'hA51FFFFF);
+        $finish();
+    }
+}

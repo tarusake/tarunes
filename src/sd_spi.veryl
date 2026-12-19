@@ -1,0 +1,347 @@
+/// SPIモード0で1バイトを送受信する。
+module sd_spi_byte #(
+    param SLOW_HALF_CYCLES: u32 = 34,
+    param FAST_HALF_CYCLES: u32 = 2 ,
+) (
+    clk  : input  clock   ,
+    rst  : input  reset   ,
+    slow : input  logic   ,
+    start: input  logic   ,
+    tx   : input  logic<8>,
+    miso : input  logic   ,
+    sclk : output logic   ,
+    mosi : output logic   ,
+    busy : output logic   ,
+    done : output logic   ,
+    rx   : output logic<8>,
+) {
+    var divider    : logic<16>;
+    var bit_index  : logic<3> ;
+    var tx_shift   : logic<8> ;
+    var half_cycles: logic<16>;
+    assign half_cycles = if slow ? SLOW_HALF_CYCLES : FAST_HALF_CYCLES;
+
+    // 立ち上がりで受信し、立ち下がりで次の送信ビットを出力する。
+    always_ff {
+        if_reset {
+            divider   = 0;
+            bit_index = 0;
+            tx_shift  = 0;
+            sclk      = 0;
+            mosi      = 1;
+            busy      = 0;
+            done      = 0;
+            rx        = 0;
+        } else {
+            done = 0;
+            if (!busy) {
+                if (start) {
+                    divider   = 0;
+                    bit_index = 0;
+                    tx_shift  = tx;
+                    mosi      = tx[7];
+                    busy      = 1;
+                }
+            } else if (divider == half_cycles - 1) {
+                divider = 0;
+                if (!sclk) {
+                    sclk = 1;
+                    rx   = {rx[6:0], miso};
+                } else {
+                    sclk = 0;
+                    if (bit_index == 7) {
+                        busy = 0;
+                        done = 1;
+                        mosi = 1;
+                    } else {
+                        bit_index += 1;
+                        tx_shift  =  {tx_shift[6:0], 1'b1};
+                        mosi      =  tx_shift[6];
+                    }
+                }
+            } else {
+                divider += 1;
+            }
+        }
+    }
+}
+
+/// SDHC/SDXCカードをSPIモードで初期化し、512バイトのセクタを読み出す。
+/// block_reqはready中に受け付け、data_valid/data_readyで1バイトずつ転送する。
+/// CMD17のCRCは読み捨てる。書き込みとSDSCのバイトアドレスには対応しない。
+pub module sd_spi_reader #(
+    param POWER_WAIT_CYCLES: u32 = 27000,
+    param SLOW_HALF_CYCLES : u32 = 34   ,
+    param FAST_HALF_CYCLES : u32 = 2    ,
+) (
+    clk       : input  clock    ,
+    rst       : input  reset    ,
+    block_req : input  logic    ,
+    block_lba : input  logic<32>,
+    data_ready: input  logic    ,
+    sd_miso   : input  logic    ,
+    sd_cs_n   : output logic    ,
+    sd_clk    : output logic    ,
+    sd_mosi   : output logic    ,
+    ready     : output logic    ,
+    data_valid: output logic    ,
+    data      : output logic<8> ,
+    block_done: output logic    ,
+    error     : output logic    ,
+) {
+    enum state_t {
+        POWER_WAIT,
+        POWER_CLOCK,
+        SEND_CMD,
+        WAIT_R1,
+        READ_EXTRA,
+        WAIT_TOKEN,
+        READ_DATA,
+        READ_CRC,
+        RELEASE,
+        IDLE,
+        ERROR,
+    }
+    var state       : state_t    ;
+    var command     : logic  <6> ;
+    var argument    : logic  <32>;
+    var command_byte: logic  <3> ;
+    var response    : logic  <8> ;
+    var extra       : logic  <32>;
+    var extra_count : logic  <2> ;
+    var wait_count  : logic  <16>;
+    var init_retries: logic  <13>;
+    var power_count : logic  <32>;
+    var byte_index  : logic  <9> ;
+    var crc_index   : logic      ;
+    var initialized : logic      ;
+    var tx          : logic  <8> ;
+    var rx          : logic  <8> ;
+    var byte_start  : logic      ;
+    var byte_busy   : logic      ;
+    var byte_done   : logic      ;
+
+    assign ready      = state == state_t::IDLE;
+    assign error      = state == state_t::ERROR;
+    assign sd_cs_n    = state == state_t::POWER_WAIT || state == state_t::POWER_CLOCK || state == state_t::RELEASE
+        || state == state_t::IDLE || error;
+    assign byte_start = !byte_busy && !byte_done && !data_valid && state != state_t::POWER_WAIT && state
+        != state_t::IDLE && state != state_t::ERROR;
+
+    inst spi: sd_spi_byte #(
+        SLOW_HALF_CYCLES: SLOW_HALF_CYCLES,
+        FAST_HALF_CYCLES: FAST_HALF_CYCLES,
+    ) (
+        clk  : clk         ,
+        rst  : rst         ,
+        slow : !initialized,
+        start: byte_start  ,
+        tx   : tx          ,
+        miso : sd_miso     ,
+        sclk : sd_clk      ,
+        mosi : sd_mosi     ,
+        busy : byte_busy   ,
+        done : byte_done   ,
+        rx   : rx          ,
+    );
+
+    // コマンドフレームをMSBから送信し、受信期間はダミーの$FFを送る。
+    always_comb {
+        tx = 8'hFF;
+        if (state == state_t::SEND_CMD) {
+            case (command_byte) {
+                0      : tx = {2'b01, command};
+                1      : tx = argument[31:24];
+                2      : tx = argument[23:16];
+                3      : tx = argument[15:8];
+                4      : tx = argument[7:0];
+                default: tx = if command == 0 ? 8'h95 : if command == 8 ? 8'h87 : 8'h01;
+            }
+        }
+    }
+
+    // 起動、カード初期化、単一セクタ読み出しを順に進める。
+    always_ff {
+        if_reset {
+            state        = state_t::POWER_WAIT;
+            command      = 0;
+            argument     = 0;
+            command_byte = 0;
+            response     = 0;
+            extra        = 0;
+            extra_count  = 0;
+            wait_count   = 0;
+            init_retries = 0;
+            power_count  = 0;
+            byte_index   = 0;
+            crc_index    = 0;
+            initialized  = 0;
+            data_valid   = 0;
+            data         = 0;
+            block_done   = 0;
+        } else {
+            block_done = 0;
+            case (state) {
+                state_t::POWER_WAIT: {
+                    if (power_count == POWER_WAIT_CYCLES - 1) {
+                        state = state_t::POWER_CLOCK;
+                    } else {
+                        power_count += 1;
+                    }
+                }
+                state_t::POWER_CLOCK: {
+                    if (byte_done) {
+                        if (wait_count == 9) {
+                            state = state_t::SEND_CMD;
+                        } else {
+                            wait_count += 1;
+                        }
+                    }
+                }
+                state_t::SEND_CMD: {
+                    if (byte_done) {
+                        if (command_byte == 5) {
+                            command_byte = 0;
+                            wait_count   = 0;
+                            state        = state_t::WAIT_R1;
+                        } else {
+                            command_byte += 1;
+                        }
+                    }
+                }
+                state_t::WAIT_R1: {
+                    if (byte_done) {
+                        if (rx[7]) {
+                            if (wait_count == 15) {
+                                state = state_t::ERROR;
+                            } else {
+                                wait_count += 1;
+                            }
+                        } else {
+                            response = rx;
+                            case (command) {
+                                0, 55: state = if rx == 1 ? state_t::RELEASE : state_t::ERROR;
+                                8, 58: {
+                                    extra_count = 0;
+                                    extra       = 0;
+                                    state       = if (command == 8 && rx == 1) || (command == 58 && rx == 0) ?
+                                        state_t::READ_EXTRA
+                                    :
+                                        state_t::ERROR
+                                    ;
+                                }
+                                41: state = if rx == 0 || rx == 1 ? state_t::RELEASE : state_t::ERROR;
+                                17: {
+                                    wait_count = 0;
+                                    state      = if rx == 0 ? state_t::WAIT_TOKEN : state_t::ERROR;
+                                }
+                                default: state = state_t::ERROR;
+                            }
+                        }
+                    }
+                }
+                state_t::READ_EXTRA: {
+                    if (byte_done) {
+                        let value: logic<32> = {extra[23:0], rx};
+                        extra = value;
+                        if (extra_count == 3) {
+                            // CMD8の電圧・エコー値、CMD58の電源状態と高容量フラグを確認する。
+                            state = if (command == 8 && value[11:0] == 12'h1AA)
+                                || (command == 58 && value[31:30] == 2'b11) ?
+                                state_t::RELEASE
+                            :
+                                state_t::ERROR
+                            ;
+                        } else {
+                            extra_count += 1;
+                        }
+                    }
+                }
+                state_t::WAIT_TOKEN: {
+                    if (byte_done) {
+                        if (rx == 8'hFE) {
+                            byte_index = 0;
+                            state      = state_t::READ_DATA;
+                        } else if (rx != 8'hFF || wait_count == 16'hFFFF) {
+                            state = state_t::ERROR;
+                        } else {
+                            wait_count += 1;
+                        }
+                    }
+                }
+                state_t::READ_DATA: {
+                    if (byte_done) {
+                        data       = rx;
+                        data_valid = 1;
+                    } else if (data_valid && data_ready) {
+                        data_valid = 0;
+                        if (byte_index == 511) {
+                            crc_index = 0;
+                            state     = state_t::READ_CRC;
+                        } else {
+                            byte_index += 1;
+                        }
+                    }
+                }
+                state_t::READ_CRC: {
+                    if (byte_done) {
+                        if (crc_index) {
+                            state = state_t::RELEASE;
+                        } else {
+                            crc_index = 1;
+                        }
+                    }
+                }
+                state_t::RELEASE: {
+                    // CSを解除して8クロック送信した後、次のコマンドへ進む。
+                    if (byte_done) {
+                        state = state_t::SEND_CMD;
+                        case (command) {
+                            0: {
+                                command  = 8;
+                                argument = 32'h000001AA;
+                            }
+                            8: {
+                                command  = 55;
+                                argument = 0;
+                            }
+                            55: {
+                                command  = 41;
+                                argument = 32'h40000000;
+                            }
+                            41: {
+                                if (response == 0) {
+                                    command  = 58;
+                                    argument = 0;
+                                } else if (init_retries == 4095) {
+                                    state = state_t::ERROR;
+                                } else {
+                                    init_retries += 1;
+                                    command      =  55;
+                                    argument     =  0;
+                                }
+                            }
+                            58: {
+                                initialized = 1;
+                                state       = state_t::IDLE;
+                            }
+                            17: {
+                                block_done = 1;
+                                state      = state_t::IDLE;
+                            }
+                            default: state = state_t::ERROR;
+                        }
+                    }
+                }
+                state_t::IDLE: {
+                    if (block_req) {
+                        command  = 17;
+                        argument = block_lba;
+                        state    = state_t::SEND_CMD;
+                    }
+                }
+                default: {}
+            }
+        }
+    }
+}

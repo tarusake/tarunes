@@ -166,6 +166,30 @@ run-fast: fast-build
 tangnano20k: veryl-build rom
 	ROM=$(ROM) $(GOWIN_SH) tarunes_TangNano20k/gowin_build.tcl
 
+# SDカードの初期化とLBA 0読み出しを実機で検証する。
+tangnano20k-sd-probe: veryl-build
+	$(GOWIN_SH) tarunes_TangNano20k/sd_probe/gowin_build.tcl
+
+.PHONY: tangnano20k-sd-probe
+
+# FAT32上のmario3.nesを最後まで読み出して確認する。
+tangnano20k-sd-file-probe: veryl-build
+	$(GOWIN_SH) tarunes_TangNano20k/sd_file_probe/gowin_build.tcl
+
+.PHONY: tangnano20k-sd-file-probe
+
+# SDカードからSDRAMへROMを転送し、読み戻しCRCを確認する。
+tangnano20k-sd-sdram-probe: veryl-build
+	$(GOWIN_SH) tarunes_TangNano20k/sd_sdram_probe/gowin_build.tcl
+
+.PHONY: tangnano20k-sd-sdram-probe
+
+# SDカード上のMMC3 ROMからNESコアを起動する。
+tangnano20k-sd: veryl-build
+	$(GOWIN_SH) tarunes_TangNano20k/sd_nes/gowin_build.tcl
+
+.PHONY: tangnano20k-sd
+
 # Veryl生成、ROM変換、Gowin合成・配置配線をまとめて実行する。
 tangprimer20k: veryl-build rom
 	ROM=$(ROM) $(GOWIN_SH) tarunes_TangPrimer20k/gowin_build.tcl

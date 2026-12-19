@@ -53,25 +53,26 @@
 /// ], head: {text: 'PPUフレームの区間と同期点'}}
 /// ```
 pub module ppu (
-    clk                     : input   clock                     ,
-    rst                     : input   reset                     ,
-    frame_sync              : input   logic                     ,
-    cpubus                  : modport bus_if::<8, 3>::slave     ,
-    ppubus                  : modport bus_if::<8, 14>::master   ,
-    scanline                : output  logic                  <9>,
-    cycle                   : output  logic                  <9>,
-    pixel_index             : output  logic                  <6>,
-    nmi_n                   : output  logic                     ,
-    frame_wait              : output  logic                     ,
-    debug_palette0          : output  logic                  <8>,
-    debug_palette1          : output  logic                  <8>,
-    debug_palette2          : output  logic                  <8>,
-    debug_palette3          : output  logic                  <8>,
-    debug_bg_palette_addr   : output  logic                  <5>,
-    debug_bg_palette_data   : output  logic                  <8>,
-    debug_palette_write     : output  logic                     ,
-    debug_palette_write_addr: output  logic                  <5>,
-    debug_palette_write_data: output  logic                  <8>,
+    clk                     : input   clock                         ,
+    rst                     : input   reset                         ,
+    frame_sync              : input   logic                         ,
+    stall                   : input   logic                      = 0,
+    cpubus                  : modport bus_if::<8, 3>::slave         ,
+    ppubus                  : modport bus_if::<8, 14>::master       ,
+    scanline                : output  logic                  <9>    ,
+    cycle                   : output  logic                  <9>    ,
+    pixel_index             : output  logic                  <6>    ,
+    nmi_n                   : output  logic                         ,
+    frame_wait              : output  logic                         ,
+    debug_palette0          : output  logic                  <8>    ,
+    debug_palette1          : output  logic                  <8>    ,
+    debug_palette2          : output  logic                  <8>    ,
+    debug_palette3          : output  logic                  <8>    ,
+    debug_bg_palette_addr   : output  logic                  <5>    ,
+    debug_bg_palette_data   : output  logic                  <8>    ,
+    debug_palette_write     : output  logic                         ,
+    debug_palette_write_addr: output  logic                  <5>    ,
+    debug_palette_write_data: output  logic                  <8>    ,
 ) {
     import nes_pkg::*;
     import ppu_pkg::*;
@@ -149,7 +150,7 @@ pub module ppu (
             ppu_data_buffer     = 0;
             ppu_io_bus          = 0;
             ppu_data_read_state = ppu_data_read_state_t::IDLE;
-        } else if !frame_wait {
+        } else if !frame_wait && !stall {
             case (ppu_data_read_state) {
                 ppu_data_read_state_t::WAIT_RESPONSE: {
                     ppu_data_read_state = ppu_data_read_state_t::CAPTURE;
@@ -325,7 +326,7 @@ pub module ppu (
                 scanline   = 0;
                 frame_wait = 0;
             }
-        } else {
+        } else if !stall {
             if (cycle == LAST_PPU_CYCLE) {
                 if (scanline == PRE_RENDER_SCANLINE) {
                     frame_wait = 1;
@@ -426,7 +427,8 @@ pub module ppu (
     // 走査線評価中に9個目のスプライトを見つけたサイクルだけ通知する。
     always_comb {
         sprite_overflow_hit = rendering_enabled && visible && cycle >= 1 && cycle <= 64 && sprite_eval_line <: 240
-            && eval_sprite_count >= 8 && sprite_on_line(sprite_eval_line, oam[sprite_eval_index].y, reg_ctrl.sprite_size);
+            && eval_sprite_count >= 8
+            && sprite_on_line(sprite_eval_line, oam[sprite_eval_index].y, reg_ctrl.sprite_size);
     }
 
     // 背景とスプライトを評価し、VRAMとCHRから描画データを取得する。
@@ -456,7 +458,7 @@ pub module ppu (
             eval_sprite_row       = '{default: 0};
             eval_sprite_is_zero   = '{default: 0};
             eval_sprite_count     = 0;
-        } else if !frame_wait {
+        } else if !frame_wait && !stall {
             if (bg_fetch_active) {
                 if (cycle[2:0] != 7) {
                     bg_pattern_shift_low  = {bg_pattern_shift_low[14:0], 1'b0};

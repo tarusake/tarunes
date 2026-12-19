@@ -1,0 +1,122 @@
+/// ROMの単一読み出し要求と応答を、独立した2クロック間で転送する。
+/// アドレス・データはトグルの同期が完了するまで保持する。
+/// 両クロックのリセットは同じシステムリセットから生成する。
+pub module rom_read_cdc (
+    core_clk      : input  'core clock    ,
+    core_rst      : input  'core reset    ,
+    core_req_valid: input  'core logic    ,
+    core_req_ready: output 'core logic    ,
+    core_req_addr : input  'core logic<21>,
+    core_rsp_valid: output 'core logic    ,
+    core_rsp_data : output 'core logic<32>,
+    ram_clk       : input  'ram  clock    ,
+    ram_rst       : input  'ram  reset    ,
+    ram_req_valid : output 'ram  logic    ,
+    ram_req_ready : input  'ram  logic    ,
+    ram_req_addr  : output 'ram  logic<21>,
+    ram_rsp_valid : input  'ram  logic    ,
+    ram_rsp_data  : input  'ram  logic<32>,
+) {
+    var request_toggle  : 'core logic    ;
+    var request_payload : 'core logic<21>;
+    var request_sync    : 'ram  logic    ;
+    var request_meta    : 'ram  logic    ;
+    var response_toggle : 'ram  logic    ;
+    var response_payload: 'ram  logic<32>;
+    var response_sync   : 'core logic    ;
+    var response_meta   : 'core logic    ;
+    var core_pending    : 'core logic    ;
+    var ram_token       : 'ram  logic    ;
+    enum ram_state_t {
+        IDLE,
+        ISSUE,
+        RESPONSE,
+    }
+    var ram_state: 'ram ram_state_t;
+
+    // 要求・応答のトグルをそれぞれ2段のFFで同期する。
+    unsafe (cdc) {
+        always_ff (ram_clk, ram_rst) {
+            if_reset {
+                request_meta = 0;
+                request_sync = 0;
+            } else {
+                request_meta = request_toggle;
+                request_sync = request_meta;
+            }
+        }
+        always_ff (core_clk, core_rst) {
+            if_reset {
+                response_meta = 0;
+                response_sync = 0;
+            } else {
+                response_meta = response_toggle;
+                response_sync = response_meta;
+            }
+        }
+    }
+
+    assign core_req_ready = !core_pending;
+    assign ram_req_valid  = ram_state == ram_state_t::ISSUE;
+
+    // 要求トグルを反転し、応答トグルが一致するまでアドレスを保持する。
+    unsafe (cdc) {
+        always_ff (core_clk, core_rst) {
+            if_reset {
+                request_toggle  = 0;
+                request_payload = 0;
+                core_pending    = 0;
+                core_rsp_valid  = 0;
+                core_rsp_data   = 0;
+            } else {
+                core_rsp_valid = 0;
+                if (core_pending) {
+                    if (response_sync == request_toggle) {
+                        core_rsp_data  = response_payload;
+                        core_rsp_valid = 1;
+                        core_pending   = 0;
+                    }
+                } else if (core_req_valid) {
+                    request_payload = core_req_addr;
+                    request_toggle  = !request_toggle;
+                    core_pending    = 1;
+                }
+            }
+        }
+    }
+
+    // 同期済みの要求を受け取り、SDRAMの応答を保持してから応答トグルを更新する。
+    unsafe (cdc) {
+        always_ff (ram_clk, ram_rst) {
+            if_reset {
+                ram_state        = ram_state_t::IDLE;
+                ram_req_addr     = 0;
+                ram_token        = 0;
+                response_toggle  = 0;
+                response_payload = 0;
+            } else {
+                case (ram_state) {
+                    ram_state_t::IDLE: {
+                        if (request_sync != response_toggle) {
+                            ram_req_addr = request_payload;
+                            ram_token    = request_sync;
+                            ram_state    = ram_state_t::ISSUE;
+                        }
+                    }
+                    ram_state_t::ISSUE: {
+                        if (ram_req_ready) {
+                            ram_state = ram_state_t::RESPONSE;
+                        }
+                    }
+                    ram_state_t::RESPONSE: {
+                        if (ram_rsp_valid) {
+                            response_payload = ram_rsp_data;
+                            response_toggle  = ram_token;
+                            ram_state        = ram_state_t::IDLE;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

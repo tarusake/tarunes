@@ -27,58 +27,66 @@
 /// `frame_sync`に合わせてPPUフレームと音声サンプル生成を同期する。
 /// `ENABLE_APU`が無効の場合は無音の中央値`$80`を出力する。
 pub module top #(
-    param PROM_PATH    : string = ""   ,
-    param CROM_PATH    : string = ""   ,
-    param ENABLE_APU   : bbool  = false,
-    param I2S_TEST_TONE: bbool  = false,
-    param USE_CARTRIDGE: bbool  = false,
-    param MAPPER_MMC3  : bbool  = false,
+    param PROM_PATH       : string = ""   ,
+    param CROM_PATH       : string = ""   ,
+    param ENABLE_APU      : bbool  = false,
+    param I2S_TEST_TONE   : bbool  = false,
+    param USE_CARTRIDGE   : bbool  = false,
+    param MAPPER_MMC3     : bbool  = false,
+    param CPU_STEP_DOTS   : u32    = 3    ,
+    param NTSC_TIMING     : bbool  = false,
+    param USE_EXTERNAL_ROM: bbool  = false,
 ) (
-    clk                     : input  clock    ,
-    rst                     : input  reset    ,
-    frame_sync              : input  logic    ,
-    sfc_data                : input  logic    ,
-    sfc_latch               : output logic    ,
-    sfc_clk                 : output logic    ,
-    scanline                : output logic<9> ,
-    cycle                   : output logic<9> ,
-    pixel_index             : output logic<6> ,
-    hdmi_r                  : output logic<8> ,
-    hdmi_g                  : output logic<8> ,
-    hdmi_b                  : output logic<8> ,
-    hdmi_hsync              : output logic    ,
-    hdmi_vsync              : output logic    ,
-    hdmi_de                 : output logic    ,
-    hdmi_video_x            : output logic<10>,
-    hdmi_video_y            : output logic<10>,
-    audio_sample            : output logic<8> ,
-    i2s_bclk                : output logic    ,
-    i2s_lrck                : output logic    ,
-    i2s_dout                : output logic    ,
-    debug_cpu_pc            : output logic<16>,
-    logic_analizer          : output logic<16>,
-    cart_cpu_addr           : output logic<15>,
-    cart_cpu_data_i         : input  logic<8> ,
-    cart_cpu_data_o         : output logic<8> ,
-    cart_cpu_data_oe        : output logic    ,
-    cart_cpu_rnw            : output logic    ,
-    cart_cpu_romsel_n       : output logic    ,
-    cart_cpu_m2             : output logic    ,
-    cart_ppu_addr           : output logic<14>,
-    cart_ppu_data_i         : input  logic<8> ,
-    cart_ppu_data_o         : output logic<8> ,
-    cart_ppu_data_oe        : output logic    ,
-    cart_ppu_rd_n           : output logic    ,
-    cart_ppu_wr_n           : output logic    ,
-    debug_palette0          : output logic<8> ,
-    debug_palette1          : output logic<8> ,
-    debug_palette2          : output logic<8> ,
-    debug_palette3          : output logic<8> ,
-    debug_bg_palette_addr   : output logic<5> ,
-    debug_bg_palette_data   : output logic<8> ,
-    debug_palette_write     : output logic    ,
-    debug_palette_write_addr: output logic<5> ,
-    debug_palette_write_data: output logic<8> ,
+    clk                     : input  clock        ,
+    rst                     : input  reset        ,
+    frame_sync              : input  logic        ,
+    rom_req_valid           : output logic        ,
+    rom_req_ready           : input  logic     = 0,
+    rom_req_addr            : output logic<21>    ,
+    rom_rsp_valid           : input  logic     = 0,
+    rom_rsp_data            : input  logic<32> = 0,
+    sfc_data                : input  logic        ,
+    sfc_latch               : output logic        ,
+    sfc_clk                 : output logic        ,
+    scanline                : output logic<9>     ,
+    cycle                   : output logic<9>     ,
+    pixel_index             : output logic<6>     ,
+    hdmi_r                  : output logic<8>     ,
+    hdmi_g                  : output logic<8>     ,
+    hdmi_b                  : output logic<8>     ,
+    hdmi_hsync              : output logic        ,
+    hdmi_vsync              : output logic        ,
+    hdmi_de                 : output logic        ,
+    hdmi_video_x            : output logic<10>    ,
+    hdmi_video_y            : output logic<10>    ,
+    audio_sample            : output logic<8>     ,
+    i2s_bclk                : output logic        ,
+    i2s_lrck                : output logic        ,
+    i2s_dout                : output logic        ,
+    debug_cpu_pc            : output logic<16>    ,
+    logic_analizer          : output logic<16>    ,
+    cart_cpu_addr           : output logic<15>    ,
+    cart_cpu_data_i         : input  logic<8>     ,
+    cart_cpu_data_o         : output logic<8>     ,
+    cart_cpu_data_oe        : output logic        ,
+    cart_cpu_rnw            : output logic        ,
+    cart_cpu_romsel_n       : output logic        ,
+    cart_cpu_m2             : output logic        ,
+    cart_ppu_addr           : output logic<14>    ,
+    cart_ppu_data_i         : input  logic<8>     ,
+    cart_ppu_data_o         : output logic<8>     ,
+    cart_ppu_data_oe        : output logic        ,
+    cart_ppu_rd_n           : output logic        ,
+    cart_ppu_wr_n           : output logic        ,
+    debug_palette0          : output logic<8>     ,
+    debug_palette1          : output logic<8>     ,
+    debug_palette2          : output logic<8>     ,
+    debug_palette3          : output logic<8>     ,
+    debug_bg_palette_addr   : output logic<5>     ,
+    debug_bg_palette_data   : output logic<8>     ,
+    debug_palette_write     : output logic        ,
+    debug_palette_write_addr: output logic<5>     ,
+    debug_palette_write_data: output logic<8>     ,
 ) {
     import nes_pkg::*;
 
@@ -101,7 +109,14 @@ pub module top #(
     var dma_start            : logic   ;
     var dma_page             : logic<8>;
     var cpu_halt             : logic   ;
+    var ppu_sample           : logic   ;
+    var ppu_check            : logic   ;
+    var ppu_advance          : logic   ;
+    var ppu_due              : logic   ;
+    var cpu_due              : logic   ;
+    var cpu_stall            : logic   ;
     var core_stall           : logic   ;
+    var rom_wait             : logic   ;
     var apu_stall            : logic   ;
     var ppu_frame_wait       : logic   ;
     var audio_sample_raw     : logic<8>;
@@ -123,8 +138,31 @@ pub module top #(
     var prom_selected      : logic           ;
     var crom_selected      : logic           ;
 
-    assign core_stall        = ppu_frame_wait;
-    assign apu_stall         = audio_frame_samples == AUDIO_SAMPLES_PER_FRAME;
+    if (NTSC_TIMING) :g_clock_enable {
+        inst clock_enable: nes_clock_enable #(
+            CPU_STEP_DOTS: CPU_STEP_DOTS,
+        ) (
+            clk        : clk           ,
+            rst        : rst           ,
+            frame_wait : ppu_frame_wait,
+            memory_wait: rom_wait      ,
+            nmi_n      : nmi_n         ,
+            ppu_due    : ppu_due       ,
+            cpu_due    : cpu_due       ,
+            ppu_advance: ppu_advance   ,
+            ppu_sample : ppu_sample    ,
+            ppu_check  : ppu_check     ,
+        );
+    } else :g_fast {
+        assign ppu_due     = 1;
+        assign cpu_due     = 1;
+        assign ppu_advance = !ppu_frame_wait && !rom_wait;
+        assign ppu_sample  = 1;
+        assign ppu_check   = 1;
+    }
+    assign core_stall        = !ppu_advance;
+    assign cpu_stall         = core_stall || !cpu_due;
+    assign apu_stall         = audio_frame_samples == AUDIO_SAMPLES_PER_FRAME || (NTSC_TIMING && core_stall);
     assign audio_sample      = audio_sample_raw;
     assign controller2_btns  = 8'h00;
     assign audio_write_pulse = !frame_sync && !apu_stall && audio_write_acc + {7'b0000000, AUDIO_SAMPLES_PER_FRAME}
@@ -141,7 +179,8 @@ pub module top #(
     inst cpu_inst: cpu (
         clk           : clk           ,
         rst           : rst           ,
-        stall         : core_stall    ,
+        stall         : ppu_frame_wait,
+        memory_wait   : cpu_stall     ,
         nmi_n         : nmi_n         ,
         irq_n         : irq_n         ,
         halt          : cpu_halt      ,
@@ -151,16 +190,17 @@ pub module top #(
     );
 
     inst wram: memory::<8, 11> (
-        clk   : clk       ,
-        rst   : rst       ,
-        stall : core_stall,
-        membus: wrambus   ,
+        clk   : clk      ,
+        rst   : rst      ,
+        stall : cpu_stall,
+        membus: wrambus  ,
     );
 
     inst ubus_cpu: bus_cpu (
         clk                  : clk                  ,
         rst                  : rst                  ,
-        stall                : core_stall           ,
+        stall                : cpu_stall            ,
+        cpu_access           : cpu_due              ,
         dma_busy             : dma_busy             ,
         prg_ram_enable       : prg_ram_enable       ,
         prg_ram_write_protect: prg_ram_write_protect,
@@ -182,7 +222,7 @@ pub module top #(
     inst oam_dma_inst: oam_dma (
         clk       : clk        ,
         rst       : rst        ,
-        stall     : core_stall ,
+        stall     : cpu_stall  ,
         start     : dma_start  ,
         page      : dma_page   ,
         busy      : dma_busy   ,
@@ -195,7 +235,7 @@ pub module top #(
             clk         : clk             ,
             rst         : rst             ,
             stall       : apu_stall       ,
-            bus_stall   : core_stall      ,
+            bus_stall   : cpu_stall       ,
             cpubus      : apubus          ,
             audio_sample: audio_sample_raw,
         );
@@ -270,7 +310,7 @@ pub module top #(
     inst controller_inst: controller (
         clk             : clk             ,
         rst             : rst             ,
-        stall           : core_stall      ,
+        stall           : cpu_stall       ,
         sel             : ctrl_sel        ,
         controller1_btns: controller1_btns,
         controller2_btns: controller2_btns,
@@ -283,6 +323,7 @@ pub module top #(
         clk                     : clk                     ,
         rst                     : rst                     ,
         frame_sync              : frame_sync              ,
+        stall                   : core_stall              ,
         cpubus                  : cpu_ppubus              ,
         ppubus                  : ppubus                  ,
         scanline                : scanline                ,
@@ -342,26 +383,26 @@ pub module top #(
         assign irq_n                 = 1;
         assign mirroring_horizontal  = 0;
         inst cartridge_inst: cartridge_bus (
-            clk         : clk              ,
-            rst         : rst              ,
-            stall       : core_stall       ,
-            cpu_selected: prom_selected    ,
-            cpu_bus     : prombus          ,
-            cpu_addr    : cart_cpu_addr    ,
-            cpu_data_i  : cart_cpu_data_i  ,
-            cpu_data_o  : cart_cpu_data_o  ,
-            cpu_data_oe : cart_cpu_data_oe ,
-            cpu_rnw     : cart_cpu_rnw     ,
-            cpu_romsel_n: cart_cpu_romsel_n,
-            cpu_m2      : cart_cpu_m2      ,
-            ppu_selected: crom_selected    ,
-            ppu_bus     : crombus          ,
-            ppu_addr    : cart_ppu_addr    ,
-            ppu_data_i  : cart_ppu_data_i  ,
-            ppu_data_o  : cart_ppu_data_o  ,
-            ppu_data_oe : cart_ppu_data_oe ,
-            ppu_rd_n    : cart_ppu_rd_n    ,
-            ppu_wr_n    : cart_ppu_wr_n    ,
+            clk         : clk                     ,
+            rst         : rst                     ,
+            stall       : core_stall              ,
+            cpu_selected: prom_selected && cpu_due,
+            cpu_bus     : prombus                 ,
+            cpu_addr    : cart_cpu_addr           ,
+            cpu_data_i  : cart_cpu_data_i         ,
+            cpu_data_o  : cart_cpu_data_o         ,
+            cpu_data_oe : cart_cpu_data_oe        ,
+            cpu_rnw     : cart_cpu_rnw            ,
+            cpu_romsel_n: cart_cpu_romsel_n       ,
+            cpu_m2      : cart_cpu_m2             ,
+            ppu_selected: crom_selected           ,
+            ppu_bus     : crombus                 ,
+            ppu_addr    : cart_ppu_addr           ,
+            ppu_data_i  : cart_ppu_data_i         ,
+            ppu_data_o  : cart_ppu_data_o         ,
+            ppu_data_oe : cart_ppu_data_oe        ,
+            ppu_rd_n    : cart_ppu_rd_n           ,
+            ppu_wr_n    : cart_ppu_wr_n           ,
         );
     } else if (MAPPER_MMC3) :g_mmc3 {
         inst prg_rom_bus: bus_if::<8, 18>;
@@ -371,19 +412,19 @@ pub module top #(
         var chr_addr  : logic<17>;
 
         inst mapper: mapper_mmc3 (
-            clk                  : clk                  ,
-            rst                  : rst                  ,
-            stall                : core_stall           ,
-            cpu_addr             : prombus.addr         ,
-            cpu_wdata            : prombus.wdata        ,
-            cpu_wen              : prombus.wen          ,
-            ppu_addr             : ppubus.addr          ,
-            prg_addr             : prg_addr             ,
-            chr_addr             : chr_addr             ,
-            mirroring_horizontal : mirroring_horizontal ,
-            irq                  : mapper_irq           ,
-            prg_ram_enable       : prg_ram_enable       ,
-            prg_ram_write_protect: prg_ram_write_protect,
+            clk                  : clk                   ,
+            rst                  : rst                   ,
+            stall                : core_stall            ,
+            cpu_addr             : prombus.addr          ,
+            cpu_wdata            : prombus.wdata         ,
+            cpu_wen              : prombus.wen && cpu_due,
+            ppu_addr             : ppubus.addr           ,
+            prg_addr             : prg_addr              ,
+            chr_addr             : chr_addr              ,
+            mirroring_horizontal : mirroring_horizontal  ,
+            irq                  : mapper_irq            ,
+            prg_ram_enable       : prg_ram_enable        ,
+            prg_ram_write_protect: prg_ram_write_protect ,
         );
 
         assign prg_rom_bus.addr = prg_addr;
@@ -393,7 +434,7 @@ pub module top #(
         inst prg_ram: memory::<8, 13> (
             clk   : clk        ,
             rst   : rst        ,
-            stall : core_stall ,
+            stall : cpu_stall  ,
             membus: prg_ram_bus,
         );
 
@@ -406,23 +447,46 @@ pub module top #(
         assign chr_rom_bus.wen   = 0;
         assign chr_rom_bus.wdata = 0;
         assign crombus.rdata     = chr_rom_bus.rdata;
-        inst prom: read_only_memory::<8, 18> #(
-            PATH: PROM_PATH,
-        ) (
-            clk   : clk        ,
-            rst   : rst        ,
-            stall : core_stall ,
-            membus: prg_rom_bus,
-        );
+        if (USE_EXTERNAL_ROM) :g_external_rom {
+            inst cache: mmc3_rom_cache #(
+                REGISTERED_STEP: NTSC_TIMING,
+            ) (
+                clk       : clk           ,
+                rst       : rst           ,
+                frame_wait: ppu_frame_wait,
+                prg_step  : cpu_due       ,
+                chr_step  : ppu_due       ,
+                commit    : ppu_advance   ,
+                sample    : ppu_sample    ,
+                check     : ppu_check     ,
+                stall     : rom_wait      ,
+                prg_bus   : prg_rom_bus   ,
+                chr_bus   : chr_rom_bus   ,
+                req_valid : rom_req_valid ,
+                req_ready : rom_req_ready ,
+                req_addr  : rom_req_addr  ,
+                rsp_valid : rom_rsp_valid ,
+                rsp_data  : rom_rsp_data  ,
+            );
+        } else :g_rom {
+            inst prom: read_only_memory::<8, 18> #(
+                PATH: PROM_PATH,
+            ) (
+                clk   : clk        ,
+                rst   : rst        ,
+                stall : cpu_stall  ,
+                membus: prg_rom_bus,
+            );
 
-        inst crom: read_only_memory::<8, 17> #(
-            PATH: CROM_PATH,
-        ) (
-            clk   : clk        ,
-            rst   : rst        ,
-            stall : core_stall ,
-            membus: chr_rom_bus,
-        );
+            inst crom: read_only_memory::<8, 17> #(
+                PATH: CROM_PATH,
+            ) (
+                clk   : clk        ,
+                rst   : rst        ,
+                stall : core_stall ,
+                membus: chr_rom_bus,
+            );
+        }
 
     } else :g_internal_rom {
         assign prg_ram_enable        = 0;
@@ -433,10 +497,10 @@ pub module top #(
         inst prom: read_only_memory::<8, 15> #(
             PATH: PROM_PATH,
         ) (
-            clk   : clk       ,
-            rst   : rst       ,
-            stall : core_stall,
-            membus: prombus   ,
+            clk   : clk      ,
+            rst   : rst      ,
+            stall : cpu_stall,
+            membus: prombus  ,
         );
         inst crom: read_only_memory::<8, 13> #(
             PATH: CROM_PATH,
@@ -460,6 +524,12 @@ pub module top #(
         assign cart_ppu_data_oe  = 0;
         assign cart_ppu_rd_n     = 1;
         assign cart_ppu_wr_n     = 1;
+    }
+
+    if (USE_CARTRIDGE || !MAPPER_MMC3 || !USE_EXTERNAL_ROM) :g_unused_external_rom {
+        assign rom_wait      = 0;
+        assign rom_req_valid = 0;
+        assign rom_req_addr  = 0;
     }
 
 }

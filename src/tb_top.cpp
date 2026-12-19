@@ -423,7 +423,7 @@ private:
             case 2: bank = mode ? banks[6] & 31 : 30; break;
             default: bank = 31; break;
         }
-        return root->tarunes_top__DOT__g_mmc3__DOT__prom__DOT__mem[(bank << 13) | (addr & 0x1fff)];
+        return root->tarunes_top__DOT__g_mmc3__DOT__g_rom__DOT__prom__DOT__mem[(bank << 13) | (addr & 0x1fff)];
 #else
         return root->tarunes_top__DOT__g_internal_rom__DOT__prom__DOT__mem[addr & 0x7fff];
 #endif

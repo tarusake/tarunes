@@ -29,25 +29,26 @@
 /// ], head: {text: 'CPU読出：要求の次サイクルに応答'}}
 /// ```
 pub module bus_cpu (
-    clk                  : input   clock                     ,
-    rst                  : input   reset                     ,
-    stall                : input   logic                     ,
-    dma_busy             : input   logic                     ,
-    prg_ram_enable       : input   logic                     ,
-    prg_ram_write_protect: input   logic                     ,
-    dma_start            : output  logic                     ,
-    dma_page             : output  logic                  <8>,
-    cpu_halt             : output  logic                     ,
-    prom_selected        : output  logic                     ,
-    cpubus               : modport bus_if::<8, 16>::slave    ,
-    cpu_ppubus           : modport bus_if::<8, 3>::master    ,
-    dma_ppubus           : modport bus_if::<8, 3>::slave     ,
-    apubus               : modport bus_if::<8, 5>::master    ,
-    ctrlbus              : modport bus_if::<8, 1>::master    ,
-    dma_wrambus          : modport bus_if::<8, 11>::slave    ,
-    wrambus              : modport bus_if::<8, 11>::master   ,
-    prombus              : modport bus_if::<8, 15>::master   ,
-    prg_ram_bus          : modport bus_if::<8, 13>::master   ,
+    clk                  : input   clock                         ,
+    rst                  : input   reset                         ,
+    stall                : input   logic                         ,
+    cpu_access           : input   logic                      = 1,
+    dma_busy             : input   logic                         ,
+    prg_ram_enable       : input   logic                         ,
+    prg_ram_write_protect: input   logic                         ,
+    dma_start            : output  logic                         ,
+    dma_page             : output  logic                  <8>    ,
+    cpu_halt             : output  logic                         ,
+    prom_selected        : output  logic                         ,
+    cpubus               : modport bus_if::<8, 16>::slave        ,
+    cpu_ppubus           : modport bus_if::<8, 3>::master        ,
+    dma_ppubus           : modport bus_if::<8, 3>::slave         ,
+    apubus               : modport bus_if::<8, 5>::master        ,
+    ctrlbus              : modport bus_if::<8, 1>::master        ,
+    dma_wrambus          : modport bus_if::<8, 11>::slave        ,
+    wrambus              : modport bus_if::<8, 11>::master       ,
+    prombus              : modport bus_if::<8, 15>::master       ,
+    prg_ram_bus          : modport bus_if::<8, 13>::master       ,
 ) {
     import nes_pkg::*;
 
@@ -88,8 +89,8 @@ pub module bus_cpu (
     assign wrambus.ren       = if dma_busy ? dma_wrambus.ren : cpubus.ren && sel_wram;
     assign wrambus.wen       = if dma_busy ? dma_wrambus.wen : if sel_wram ? cpubus.wen : 0;
     assign cpu_ppubus.wdata  = if dma_busy ? dma_ppubus.wdata : if sel_ppu ? cpubus.wdata : 0;
-    assign cpu_ppubus.ren    = if dma_busy ? dma_ppubus.ren : cpubus.ren && sel_ppu;
-    assign cpu_ppubus.wen    = if dma_busy ? dma_ppubus.wen : if sel_ppu ? cpubus.wen : 0;
+    assign cpu_ppubus.ren    = cpu_access && (if dma_busy ? dma_ppubus.ren : cpubus.ren && sel_ppu);
+    assign cpu_ppubus.wen    = cpu_access && (if dma_busy ? dma_ppubus.wen : cpubus.wen && sel_ppu);
     assign apubus.wdata      = cpubus.wdata;
     assign apubus.ren        = !dma_busy && cpubus.ren && sel_apu;
     assign apubus.wen        = !dma_busy && sel_apu && cpubus.wen;

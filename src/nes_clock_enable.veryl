@@ -1,0 +1,91 @@
+/// 27 MHzからPPU 5.4 MHz相当とCPU内部ステートの動作許可を生成する。
+pub module nes_clock_enable #(
+    param CPU_STEP_DOTS: u32 = 3,
+) (
+    clk        : input  clock    ,
+    rst        : input  reset    ,
+    frame_wait : input  logic    ,
+    memory_wait: input  logic    ,
+    nmi_n      : input  logic = 1,
+    ppu_due    : output logic    ,
+    cpu_due    : output logic    ,
+    ppu_advance: output logic    ,
+    ppu_sample : output logic    ,
+    ppu_check  : output logic    ,
+) {
+    var credit   : logic<16>;
+    var cpu_phase: logic<2> ;
+
+    enum step_state_t {
+        SETTLE,
+        ADDRESS,
+        CHECK,
+        EXECUTE,
+    }
+    var step_state   : step_state_t;
+    var nmi_n_d      : logic       ;
+    var address_ready: logic       ;
+
+    // CPU/PPUのバス要求は確認中と実行中に保持し、確認結果を次のクロックで使う。
+    assign ppu_due       = !frame_wait && step_state != step_state_t::SETTLE;
+    assign cpu_due       = ppu_due && cpu_phase == CPU_STEP_DOTS - 1;
+    assign ppu_advance   = !frame_wait && step_state == step_state_t::EXECUTE;
+    assign address_ready = !(cpu_due && nmi_n_d && !nmi_n);
+    assign ppu_sample    = !frame_wait && step_state == step_state_t::ADDRESS && address_ready;
+    assign ppu_check     = !frame_wait && step_state == step_state_t::CHECK;
+    // CPUがNMIを取り込むクロックはバス要求が変わり得るので、アドレス保持を1クロック遅らせる。
+    always_ff {
+        if_reset {
+            nmi_n_d = 1;
+        } else {
+            nmi_n_d = nmi_n;
+        }
+    }
+
+    // CPUアクセスの前にバスを安定させ、アドレス保持、キャッシュ照合、実行の順に進める。
+    // 遅延を取り戻す期間は、次のPPUサイクルのアドレス保持へ直接進む。
+    always_ff {
+        if_reset {
+            step_state = step_state_t::SETTLE;
+        } else if frame_wait {
+            step_state = step_state_t::SETTLE;
+        } else {
+            case step_state {
+                step_state_t::SETTLE: {
+                    if credit >= 1 {
+                        step_state = step_state_t::ADDRESS;
+                    }
+                }
+                step_state_t::ADDRESS: {
+                    if address_ready {
+                        step_state = step_state_t::CHECK;
+                    }
+                }
+                step_state_t::CHECK: {
+                    if !memory_wait {
+                        step_state = step_state_t::EXECUTE;
+                    }
+                }
+                step_state_t::EXECUTE: {
+                    step_state = if credit >= 6 ? step_state_t::ADDRESS : step_state_t::SETTLE;
+                }
+            }
+        }
+    }
+
+    // 5クロックにつきPPUを1回進め、メモリ待ちで遅れた分は最大65535クロックまで補う。
+    // CPUは指定されたPPUサイクル数につき1回、内部ステートを進める。
+    always_ff {
+        if_reset {
+            credit    = 0;
+            cpu_phase = 0;
+        } else if frame_wait {
+            credit = 0;
+        } else if ppu_advance {
+            credit    = credit - 4;
+            cpu_phase = if cpu_phase == CPU_STEP_DOTS - 1 ? 0 : cpu_phase + 1;
+        } else if credit != 65535 {
+            credit = credit + 1;
+        }
+    }
+}

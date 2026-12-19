@@ -1,0 +1,164 @@
+/// MMC3のPRG・CHR ROMバスを、SDRAMの32bitワード読み出しへ変換する。
+/// 各ROMに64ワードの直接マップキャッシュを持ち、miss時はコアを停止して補充する。
+/// iNESヘッダ16バイト、PRG 256 KiB、CHR 128 KiBのファイル配置を使用する。
+pub module mmc3_rom_cache #(
+    param REGISTERED_STEP: bbool = false,
+) (
+    clk       : input   clock                         ,
+    rst       : input   reset                         ,
+    frame_wait: input   logic                         ,
+    prg_step  : input   logic                      = 1,
+    chr_step  : input   logic                      = 1,
+    sample    : input   logic                      = 1,
+    check     : input   logic                      = 1,
+    commit    : input   logic                      = 1,
+    stall     : output  logic                         ,
+    prg_bus   : modport bus_if::<8, 18>::slave        ,
+    chr_bus   : modport bus_if::<8, 17>::slave        ,
+    req_valid : output  logic                         ,
+    req_ready : input   logic                         ,
+    req_addr  : output  logic                 <21>    ,
+    rsp_valid : input   logic                         ,
+    rsp_data  : input   logic                 <32>    ,
+) {
+    var prg_valid : logic<64>     ;
+    var chr_valid : logic<64>     ;
+    var prg_tags  : logic<10> [64];
+    var chr_tags  : logic<9>  [64];
+    var prg_words : logic<32> [64];
+    var chr_words : logic<32> [64];
+    var prg_index : logic<6>      ;
+    var chr_index : logic<6>      ;
+    var prg_hit   : logic         ;
+    var chr_hit   : logic         ;
+    var prg_miss  : logic         ;
+    var chr_miss  : logic         ;
+    var select_prg: logic         ;
+    enum request_state_t {
+        IDLE,
+        REQUEST,
+        RESPONSE,
+    }
+    var request_state: request_state_t    ;
+    var fill_prg     : logic              ;
+    var fill_index   : logic          <6> ;
+    var fill_tag     : logic          <10>;
+
+    var prg_address: logic<18>;
+    var chr_address: logic<17>;
+    var prg_ren    : logic    ;
+    var chr_ren    : logic    ;
+
+    if REGISTERED_STEP :g_address_register {
+        // CPU/PPUのアドレス選択とキャッシュのタグ照合を別クロックで行う。
+        always_ff {
+            if_reset {
+                prg_address = 0;
+                chr_address = 0;
+                prg_ren     = 0;
+                chr_ren     = 0;
+            } else if sample {
+                prg_address = prg_bus.addr;
+                chr_address = chr_bus.addr;
+                prg_ren     = prg_bus.ren;
+                chr_ren     = chr_bus.ren;
+            }
+        }
+    } else :g_address_direct {
+        assign prg_address = prg_bus.addr;
+        assign chr_address = chr_bus.addr;
+        assign prg_ren     = prg_bus.ren;
+        assign chr_ren     = chr_bus.ren;
+    }
+
+    assign prg_index = prg_address[7:2];
+    assign chr_index = chr_address[7:2];
+    assign prg_hit   = prg_valid[prg_index] && prg_tags[prg_index] == prg_address[17:8];
+    assign chr_hit   = chr_valid[chr_index] && chr_tags[chr_index] == chr_address[16:8];
+    assign prg_miss  = prg_ren && !prg_hit;
+    assign chr_miss  = chr_ren && !chr_hit;
+    // ワード補充と判定が同じクロックの場合は、更新後のタグを再確認する。
+    assign stall      = !frame_wait
+        && ((prg_step && prg_miss) || (chr_step && chr_miss)
+            || (REGISTERED_STEP && request_state == request_state_t::RESPONSE && rsp_valid));
+    assign select_prg = prg_miss && (prg_step || !chr_step || !chr_miss);
+    assign req_valid  = request_state == request_state_t::REQUEST;
+    // 16バイトのiNESヘッダを飛ばし、CHRはPRG領域の後ろから読み出す。
+    assign req_addr = if fill_prg ? 21'd4 + {fill_tag, fill_index} : 21'h10004 + {fill_tag[8:0], fill_index};
+
+    // missのアドレスを保存してからSDRAMへ要求し、応答まで同じアドレスを保持する。
+    always_ff {
+        if_reset {
+            request_state = request_state_t::IDLE;
+            fill_prg      = 0;
+            fill_index    = 0;
+            fill_tag      = 0;
+        } else {
+            case request_state {
+                request_state_t::IDLE: {
+                    if !frame_wait && check && (prg_miss || chr_miss) {
+                        fill_prg      = select_prg;
+                        fill_index    = if select_prg ? prg_index : chr_index;
+                        fill_tag      = if select_prg ? prg_address[17:8] : {1'b0, chr_address[16:8]};
+                        request_state = request_state_t::REQUEST;
+                    }
+                }
+                request_state_t::REQUEST: {
+                    if req_ready {
+                        request_state = request_state_t::RESPONSE;
+                    }
+                }
+                request_state_t::RESPONSE: {
+                    if rsp_valid {
+                        request_state = request_state_t::IDLE;
+                    }
+                }
+            }
+        }
+    }
+
+    // 保存済みのワード位置とSDRAMの応答信号だけでキャッシュを更新する。
+    always_ff {
+        if_reset {
+            prg_valid = 0;
+            chr_valid = 0;
+        } else if request_state == request_state_t::RESPONSE && rsp_valid {
+            if fill_prg {
+                prg_valid[fill_index] = 1;
+                prg_tags[fill_index]  = fill_tag;
+                prg_words[fill_index] = rsp_data;
+            } else {
+                chr_valid[fill_index] = 1;
+                chr_tags[fill_index]  = fill_tag[8:0];
+                chr_words[fill_index] = rsp_data;
+            }
+        }
+    }
+
+    function select_byte (
+        word: input logic<32>,
+        lane: input logic<2> ,
+    ) -> logic<8> {
+        case (lane) {
+            0      : return word[7:0];
+            1      : return word[15:8];
+            2      : return word[23:16];
+            default: return word[31:24];
+        }
+    }
+
+    // コアが進むクロックだけ読み出し応答を更新し、待機中は前サイクルの応答を保持する。
+    always_ff {
+        if_reset {
+            prg_bus.rdata = 0;
+            chr_bus.rdata = 0;
+        } else if !frame_wait && (if REGISTERED_STEP ? commit : !stall) {
+            if (prg_step && prg_ren) {
+                prg_bus.rdata = select_byte(prg_words[prg_index], prg_address[1:0]);
+            }
+            if (chr_step && chr_ren) {
+                chr_bus.rdata = select_byte(chr_words[chr_index], chr_address[1:0]);
+            }
+        }
+    }
+}
