@@ -116,6 +116,7 @@ module test_ppu_register_access {
         cpubus.addr = 3'h2;
         cpubus.ren  = 1;
         clk.next();
+        $assert(cpubus.rdata[4:0] == 5'h18);
         cpubus.ren = 0;
         clk.next();
         $assert(!dut.reg_w);

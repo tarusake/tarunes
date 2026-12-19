@@ -164,6 +164,9 @@ pub module ppu (
             }
 
             if (cpubus.wen) {
+                // PPUレジスタへの書き込み値は内部I/O busに残り、
+                // PPUSTATUS読み出し時の下位5bitとして現れる。
+                reg_status.open_bus = cpubus.wdata[4:0];
                 case (cpubus.addr) {
                     PPUCTRL_ADDR: {
                         reg_ctrl     = cpubus.wdata;
@@ -248,6 +251,7 @@ pub module ppu (
                                 cpubus.rdata = oam[reg_oam_addr[7:2]].x;
                             }
                         }
+                        reg_status.open_bus = cpubus.rdata[4:0];
                     }
                     PPUDATA_ADDR: {
                         if (is_palette_addr(reg_v)) {
@@ -262,7 +266,8 @@ pub module ppu (
                             ppu_data_read_state = ppu_data_read_state_t::WAIT_RESPONSE;
                         }
 
-                        reg_v = reg_v + (if reg_ctrl.vram_increment ? 32 : 1);
+                        reg_v               = reg_v + (if reg_ctrl.vram_increment ? 32 : 1);
+                        reg_status.open_bus = cpubus.rdata[4:0];
                     }
                     default: {
                         cpubus.rdata = 0;
