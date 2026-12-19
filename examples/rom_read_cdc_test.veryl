@@ -2,10 +2,20 @@
 module test_rom_read_cdc {
     inst core_clk: $tb::clock_gen #( period: 10 );
     inst ram_clk : $tb::clock_gen #( period: 14 );
-    inst core_rst: $tb::reset_gen (clk: core_clk);
-    inst ram_rst : $tb::reset_gen (clk: ram_clk);
+    inst core_rst: $tb::reset_gen (
+        clk: core_clk,
+    );
+    inst ram_rst: $tb::reset_gen (
+        clk: ram_clk,
+    );
     var core_req_valid: logic    ;
     var core_req_ready: logic    ;
+    var core_req_write: logic    ;
+    var core_req_wdata: logic<32>;
+    var core_req_wmask: logic<4> ;
+    var ram_req_write : logic    ;
+    var ram_req_wdata : logic<32>;
+    var ram_req_wmask : logic<4> ;
     var core_req_addr : logic<21>;
     var core_rsp_valid: logic    ;
     var core_rsp_data : logic<32>;
@@ -26,6 +36,9 @@ module test_rom_read_cdc {
         core_req_valid: core_req_valid,
         core_req_ready: core_req_ready,
         core_req_addr : core_req_addr ,
+        core_req_write: core_req_write,
+        core_req_wdata: core_req_wdata,
+        core_req_wmask: core_req_wmask,
         core_rsp_valid: core_rsp_valid,
         core_rsp_data : core_rsp_data ,
         ram_clk       : ram_clk       ,
@@ -33,6 +46,9 @@ module test_rom_read_cdc {
         ram_req_valid : ram_req_valid ,
         ram_req_ready : ram_req_ready ,
         ram_req_addr  : ram_req_addr  ,
+        ram_req_write : ram_req_write ,
+        ram_req_wdata : ram_req_wdata ,
+        ram_req_wmask : ram_req_wmask ,
         ram_rsp_valid : ram_rsp_valid ,
         ram_rsp_data  : ram_rsp_data  ,
     );
@@ -79,6 +95,9 @@ module test_rom_read_cdc {
     initial {
         core_req_valid = 0;
         core_req_addr  = 0;
+        core_req_write = 0;
+        core_req_wdata = 0;
+        core_req_wmask = 0;
         allow_request  = 0;
         core_rst.assert();
         core_clk.next(4);
@@ -98,6 +117,25 @@ module test_rom_read_cdc {
         core_req_valid = 0;
         core_clk.next(30);
         $assert(core_req_ready && core_count == 2 && ram_count == 2 && last_response == 32'hA51FFFFF);
+        // 書き込みデータとバイトマスクも要求と同じトグルで保持する。
+        allow_request  = 0;
+        core_req_valid = 1;
+        core_req_addr  = 21'h123;
+        core_req_write = 1;
+        core_req_wdata = 32'hAABBCCDD;
+        core_req_wmask = 4'b1010;
+        core_clk.next();
+        core_req_valid = 0;
+        core_req_write = 0;
+        core_req_wdata = 0;
+        core_req_wmask = 0;
+        core_clk.next(12);
+        $assert(
+            ram_req_valid && ram_req_write && ram_req_wdata == 32'hAABBCCDD && ram_req_wmask == 4'b1010 && ram_req_addr == 21'h123,
+        );
+        allow_request = 1;
+        core_clk.next(30);
+        $assert(core_req_ready && core_count == 3 && ram_count == 3);
         $finish();
     }
 }

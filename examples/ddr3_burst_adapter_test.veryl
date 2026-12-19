@@ -1,0 +1,101 @@
+#[test(test_ddr3_burst_adapter)]
+module test_ddr3_burst_adapter {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+    var initialized  : logic     ;
+    var req_valid    : logic     ;
+    var req_ready    : logic     ;
+    var req_write    : logic     ;
+    var req_addr     : logic<21> ;
+    var req_wdata    : logic<32> ;
+    var req_wmask    : logic<4>  ;
+    var rsp_valid    : logic     ;
+    var rsp_rdata    : logic<32> ;
+    var cmd_ready    : logic     ;
+    var cmd_en       : logic     ;
+    var cmd          : logic<3>  ;
+    var addr         : logic<28> ;
+    var wr_data_rdy  : logic     ;
+    var wr_data_en   : logic     ;
+    var wr_data      : logic<128>;
+    var wr_data_mask : logic<16> ;
+    var rd_data_valid: logic     ;
+    var rd_data      : logic<128>;
+
+    inst dut: ddr3_burst_adapter (
+        clk          : clk          ,
+        rst          : rst          ,
+        initialized  : initialized  ,
+        req_valid    : req_valid    ,
+        req_ready    : req_ready    ,
+        req_write    : req_write    ,
+        req_addr     : req_addr     ,
+        req_wdata    : req_wdata    ,
+        req_wmask    : req_wmask    ,
+        rsp_valid    : rsp_valid    ,
+        rsp_rdata    : rsp_rdata    ,
+        cmd_ready    : cmd_ready    ,
+        cmd_en       : cmd_en       ,
+        cmd          : cmd          ,
+        addr         : addr         ,
+        wr_data_rdy  : wr_data_rdy  ,
+        wr_data_en   : wr_data_en   ,
+        wr_data      : wr_data      ,
+        wr_data_mask : wr_data_mask ,
+        rd_data_valid: rd_data_valid,
+        rd_data      : rd_data      ,
+    );
+
+    initial {
+        initialized   = 0;
+        req_valid     = 0;
+        req_write     = 1;
+        req_addr      = 21'h203;
+        req_wdata     = 32'hAABBCCDD;
+        req_wmask     = 4'b0101;
+        cmd_ready     = 0;
+        wr_data_rdy   = 0;
+        rd_data_valid = 0;
+        rd_data       = 128'h11223344_55667788_99AABBCC_DDEEFF00;
+        rst.assert();
+        $assert(!req_ready);
+        initialized = 1;
+        req_valid   = 1;
+        clk.next();
+        req_valid = 0;
+
+        // bank、row、columnの並びと、4ワード目への部分書き込みを確認する。
+        $assert(addr == 28'h1000000 && wr_data == 128'hAABBCCDD_00000000_00000000_00000000);
+        $assert(wr_data_mask == 16'hAFFF && !cmd_en && !wr_data_en);
+        cmd_ready = 1;
+        clk.next(3);
+        $assert(!cmd_en && !wr_data_en && !req_ready);
+        wr_data_rdy = 1;
+        $assert(cmd_en && wr_data_en && cmd == 0);
+        clk.next();
+        $assert(rsp_valid && req_ready);
+
+        // バースト内の全4ワードを読み戻す。
+        req_write = 0;
+        for i in 0..4 {
+            req_addr  = 21'h200 + i;
+            req_valid = 1;
+            clk.next();
+            req_valid = 0;
+            $assert(cmd_en && !wr_data_en && cmd == 1 && addr == 28'h1000000);
+            clk.next();
+            $assert(!cmd_en && !req_ready);
+            rd_data_valid = 1;
+            clk.next();
+            rd_data_valid = 0;
+            $assert(rsp_valid && req_ready);
+            case i {
+                0: $assert(rsp_rdata == 32'hDDEEFF00);
+                1: $assert(rsp_rdata == 32'h99AABBCC);
+                2: $assert(rsp_rdata == 32'h55667788);
+                3: $assert(rsp_rdata == 32'h11223344);
+            }
+        }
+        $finish();
+    }
+}

@@ -194,6 +194,16 @@ tangnano20k-sd: veryl-build
 tangprimer20k: veryl-build rom
 	ROM=$(ROM) $(GOWIN_SH) tarunes_TangPrimer20k/gowin_build.tcl
 
+# SDカードからDDR3へROMを転送し、読み戻しCRCを確認する。
+tangprimer20k-sd-ddr3-probe: veryl-build
+	$(GOWIN_SH) tarunes_TangPrimer20k/sd_ddr3_probe/gowin_build.tcl
+
+# SDカード上のMMC3 ROMからNESコアを起動する。
+tangprimer20k-sd: veryl-build
+	$(GOWIN_SH) tarunes_TangPrimer20k/sd_nes/gowin_build.tcl
+
+.PHONY: tangprimer20k-sd-ddr3-probe tangprimer20k-sd
+
 clean:
 	rm -rf obj_dir obj_dir_fast target *.vcd *.fst *.fst.hier
 

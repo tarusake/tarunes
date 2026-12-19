@@ -1,24 +1,30 @@
-/// ROMの単一読み出し要求と応答を、独立した2クロック間で転送する。
+/// ROM用メモリの単一読み書き要求と応答を、独立した2クロック間で転送する。
 /// アドレス・データはトグルの同期が完了するまで保持する。
 /// 両クロックのリセットは同じシステムリセットから生成する。
 pub module rom_read_cdc (
-    core_clk      : input  'core clock    ,
-    core_rst      : input  'core reset    ,
-    core_req_valid: input  'core logic    ,
-    core_req_ready: output 'core logic    ,
-    core_req_addr : input  'core logic<21>,
-    core_rsp_valid: output 'core logic    ,
-    core_rsp_data : output 'core logic<32>,
-    ram_clk       : input  'ram  clock    ,
-    ram_rst       : input  'ram  reset    ,
-    ram_req_valid : output 'ram  logic    ,
-    ram_req_ready : input  'ram  logic    ,
-    ram_req_addr  : output 'ram  logic<21>,
-    ram_rsp_valid : input  'ram  logic    ,
-    ram_rsp_data  : input  'ram  logic<32>,
+    core_clk      : input  'core clock        ,
+    core_rst      : input  'core reset        ,
+    core_req_valid: input  'core logic        ,
+    core_req_ready: output 'core logic        ,
+    core_req_write: input  'core logic     = 0,
+    core_req_wdata: input  'core logic<32> = 0,
+    core_req_wmask: input  'core logic<4>  = 0,
+    core_req_addr : input  'core logic<21>    ,
+    core_rsp_valid: output 'core logic        ,
+    core_rsp_data : output 'core logic<32>    ,
+    ram_clk       : input  'ram  clock        ,
+    ram_rst       : input  'ram  reset        ,
+    ram_req_valid : output 'ram  logic        ,
+    ram_req_ready : input  'ram  logic        ,
+    ram_req_write : output 'ram  logic        ,
+    ram_req_wdata : output 'ram  logic<32>    ,
+    ram_req_wmask : output 'ram  logic<4>     ,
+    ram_req_addr  : output 'ram  logic<21>    ,
+    ram_rsp_valid : input  'ram  logic        ,
+    ram_rsp_data  : input  'ram  logic<32>    ,
 ) {
     var request_toggle  : 'core logic    ;
-    var request_payload : 'core logic<21>;
+    var request_payload : 'core logic<58>;
     var request_sync    : 'ram  logic    ;
     var request_meta    : 'ram  logic    ;
     var response_toggle : 'ram  logic    ;
@@ -77,7 +83,7 @@ pub module rom_read_cdc (
                         core_pending   = 0;
                     }
                 } else if (core_req_valid) {
-                    request_payload = core_req_addr;
+                    request_payload = {core_req_write, core_req_wdata, core_req_wmask, core_req_addr};
                     request_toggle  = !request_toggle;
                     core_pending    = 1;
                 }
@@ -91,6 +97,9 @@ pub module rom_read_cdc (
             if_reset {
                 ram_state        = ram_state_t::IDLE;
                 ram_req_addr     = 0;
+                ram_req_write    = 0;
+                ram_req_wdata    = 0;
+                ram_req_wmask    = 0;
                 ram_token        = 0;
                 response_toggle  = 0;
                 response_payload = 0;
@@ -98,9 +107,12 @@ pub module rom_read_cdc (
                 case (ram_state) {
                     ram_state_t::IDLE: {
                         if (request_sync != response_toggle) {
-                            ram_req_addr = request_payload;
-                            ram_token    = request_sync;
-                            ram_state    = ram_state_t::ISSUE;
+                            ram_req_addr  = request_payload[20:0];
+                            ram_req_wmask = request_payload[24:21];
+                            ram_req_wdata = request_payload[56:25];
+                            ram_req_write = request_payload[57];
+                            ram_token     = request_sync;
+                            ram_state     = ram_state_t::ISSUE;
                         }
                     }
                     ram_state_t::ISSUE: {
