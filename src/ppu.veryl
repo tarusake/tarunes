@@ -108,6 +108,7 @@ pub module ppu (
     // 実機PPUの/INTと同様に、VBlank flagとNMI enableがともに1の間Lowにする。
     assign nmi_n = !(reg_status.vblank && reg_ctrl.nmi_enable);
 
+    // CPUアクセスと描画処理からPPUメモリbusの要求を選択する。
     always_comb {
         ppubus.addr  = ppu_addr_render;
         ppubus.ren   = 1;
@@ -125,7 +126,7 @@ pub module ppu (
         }
     }
 
-    // register bus
+    // CPUからPPUレジスタへの読み書きと内部状態を管理する。
     always_ff {
         if_reset {
             ppu_addr_cpu  = 0;
@@ -305,6 +306,7 @@ pub module ppu (
         }
     }
 
+    // 走査線と走査線内cycleを進め、フレーム終端で同期を待つ。
     always_ff {
         if_reset {
             cycle      = 0;
@@ -402,7 +404,7 @@ pub module ppu (
             && eval_sprite_count >= 8 && sprite_on_line(sprite_eval_line, oam[cycle[5:0]].y, reg_ctrl.sprite_size);
     }
 
-    // VRAMとキャラクタROMからデータを取ってくる
+    // 背景とスプライトを評価し、VRAMとCHRから描画データを取得する。
     always_ff {
         if_reset {
             ppu_addr_render       = 0;
@@ -606,6 +608,7 @@ pub module ppu (
     // 横スクロール時の分割位置を逃すことがある。
     assign sprite_zero_hit = visible && cycle != 255 && bg_visible && sprite_zero_pixel;
 
+    // OAM順で最初に見つかった不透明なスプライトpixelを選択する。
     always_comb {
         sprite_pixel_visible  = 0;
         sprite_priority_back  = 0;
@@ -632,6 +635,7 @@ pub module ppu (
         }
     }
 
+    // 背景とスプライトを合成し、最終palette番号を出力する。
     always_comb {
         if (sprite_pixel_visible && (!sprite_priority_back || !bg_pixel_visible)) {
             palette_index_raw = palette_ram[{1'b1, sprite_palette_select, sprite_color_2bit}][5:0];
