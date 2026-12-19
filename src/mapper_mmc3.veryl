@@ -1,0 +1,84 @@
+/// MMC3のbank選択レジスタとPRG/CHR ROMアドレス変換。
+///
+/// CPUアドレスは`$8000`を0とした15bit、PPUアドレスはCHR領域の14bitを受け取る。
+/// 現段階ではSuper Mario Bros. 3に合わせ、256 KiB PRG ROMと128 KiB CHR ROMを扱う。
+pub module mapper_mmc3 (
+    clk      : input  clock    ,
+    rst      : input  reset    ,
+    stall    : input  logic    ,
+    cpu_addr : input  logic<15>,
+    cpu_wdata: input  logic<8> ,
+    cpu_wen  : input  logic    ,
+    ppu_addr : input  logic<14>,
+    prg_addr : output logic<18>,
+    chr_addr : output logic<17>,
+) {
+    var bank_select  : logic<3>    ;
+    var prg_mode     : logic       ;
+    var chr_invert   : logic       ;
+    var bank_register: logic<8> [8];
+    var prg_bank     : logic<5>    ;
+    var chr_bank     : logic<7>    ;
+
+    // `$8000/$8001`への書き込みでbank選択とbank番号を更新する。
+    always_ff {
+        if_reset {
+            bank_select   = 0;
+            prg_mode      = 0;
+            chr_invert    = 0;
+            bank_register = '{default: 0};
+        } else if !stall && cpu_wen && cpu_addr[14:13] == 2'b00 {
+            if (!cpu_addr[0]) {
+                bank_select = cpu_wdata[2:0];
+                prg_mode    = cpu_wdata[6];
+                chr_invert  = cpu_wdata[7];
+            } else {
+                if (bank_select == 0 || bank_select == 1) {
+                    // 2 KiB CHR bankは偶数番号から始まるためbit 0を無視する。
+                    bank_register[bank_select] = cpu_wdata & 8'hFE;
+                } else {
+                    bank_register[bank_select] = cpu_wdata;
+                }
+            }
+        }
+    }
+
+    // CPUの8 KiB windowを選択中のPRG bankへ変換する。
+    always_comb {
+        case (cpu_addr[14:13]) {
+            2'b00  : prg_bank = if prg_mode ? 5'd30 : bank_register[6][4:0];
+            2'b01  : prg_bank = bank_register[7][4:0];
+            2'b10  : prg_bank = if prg_mode ? bank_register[6][4:0] : 5'd30;
+            default: prg_bank = 5'd31;
+        }
+        prg_addr = {prg_bank, cpu_addr[12:0]};
+    }
+
+    // PPUの1 KiB windowを選択中のCHR bankへ変換する。
+    always_comb {
+        if (!chr_invert) {
+            case (ppu_addr[12:10]) {
+                3'd0   : chr_bank = bank_register[0][6:0];
+                3'd1   : chr_bank = bank_register[0][6:0] + 1;
+                3'd2   : chr_bank = bank_register[1][6:0];
+                3'd3   : chr_bank = bank_register[1][6:0] + 1;
+                3'd4   : chr_bank = bank_register[2][6:0];
+                3'd5   : chr_bank = bank_register[3][6:0];
+                3'd6   : chr_bank = bank_register[4][6:0];
+                default: chr_bank = bank_register[5][6:0];
+            }
+        } else {
+            case (ppu_addr[12:10]) {
+                3'd0   : chr_bank = bank_register[2][6:0];
+                3'd1   : chr_bank = bank_register[3][6:0];
+                3'd2   : chr_bank = bank_register[4][6:0];
+                3'd3   : chr_bank = bank_register[5][6:0];
+                3'd4   : chr_bank = bank_register[0][6:0];
+                3'd5   : chr_bank = bank_register[0][6:0] + 1;
+                3'd6   : chr_bank = bank_register[1][6:0];
+                default: chr_bank = bank_register[1][6:0] + 1;
+            }
+        }
+        chr_addr = {chr_bank, ppu_addr[9:0]};
+    }
+}
