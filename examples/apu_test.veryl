@@ -6,6 +6,7 @@ module test_apu_registers_and_status {
     var stall       : logic   ;
     var bus_stall   : logic   ;
     var audio_sample: logic<8>;
+    var noise_shift_before: logic<15>;
 
     inst cpubus: bus_if::<8, 5>;
 
@@ -101,6 +102,20 @@ module test_apu_registers_and_status {
         $assert(dut.pulse1_length_counter == 0);
         $assert(cpubus.rdata[3:0] == 0);
         $assert(audio_sample == 8'h80);
+
+        // 最短ノイズ周期はCPU 4クロック、PPU 12ドットごとに更新される。
+        rst.assert();
+        for i in 0..6 {
+            if dut.noise_shift == 15'h0001 {
+                clk.next();
+            }
+        }
+        $assert(dut.noise_shift != 15'h0001);
+        noise_shift_before = dut.noise_shift;
+        clk.next(11);
+        $assert(dut.noise_shift == noise_shift_before);
+        clk.next();
+        $assert(dut.noise_shift != noise_shift_before);
 
         $finish();
     }

@@ -617,7 +617,8 @@ pub module apu (
                         pulse2_timer_counter = pulse2_timer_counter - 1;
                     }
                     if (noise_timer_counter == 0) {
-                        noise_timer_counter = noise_timer_period;
+                        // 周期表はCPUクロック単位。APUの半速タイマでは2分の1の周期を使う。
+                        noise_timer_counter = (noise_timer_period >> 1) - 1;
                         noise_shift         = {noise_feedback, noise_shift[14:1]};
                     } else {
                         noise_timer_counter = noise_timer_counter - 1;
