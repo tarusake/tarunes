@@ -241,7 +241,12 @@ pub module ppu (
                     }
                     PPUDATA_ADDR: {
                         if (is_palette_addr(reg_v)) {
-                            cpubus.rdata = palette_ram[palette_addr(reg_v[4:0])];
+                            // Palette reads bypass the delayed PPUDATA result, but the
+                            // internal read buffer is still filled from the mirrored
+                            // nametable address underneath the palette range.
+                            cpubus.rdata       = palette_ram[palette_addr(reg_v[4:0])];
+                            ppu_addr_cpu       = reg_v[13:0] - 14'h1000;
+                            ppu_data_read_wait = 2;
                         } else {
                             cpubus.rdata       = ppu_data_buffer;
                             ppu_addr_cpu       = reg_v[13:0];
