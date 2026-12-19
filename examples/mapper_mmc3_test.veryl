@@ -45,9 +45,7 @@ module test_mapper_mmc3_bank_mapping {
 
     function clock_irq () {
         ppu_addr = 0;
-        for i in 0..8 {
-            clk.next();
-        }
+        clk.next(9);
         ppu_addr = 14'h1000;
         clk.next();
     }
@@ -157,7 +155,7 @@ module test_mapper_mmc3_bank_mapping {
         clock_irq();
         $assert(dut.irq_counter == 1);
         ppu_addr = 0;
-        clk.next(8);
+        clk.next(9);
         ppu_addr = 14'h1000;
         write_mapper(15'h6000, 8'h00);
         $assert(dut.irq_counter == 0);
@@ -165,7 +163,7 @@ module test_mapper_mmc3_bank_mapping {
 
         // latch書き込みと同時のA12は書き込み前の値でreloadする。
         ppu_addr = 0;
-        clk.next(8);
+        clk.next(9);
         ppu_addr = 14'h1000;
         write_mapper(15'h4000, 8'h05);
         $assert(dut.irq_counter == 2);
@@ -173,12 +171,36 @@ module test_mapper_mmc3_bank_mapping {
 
         // reload要求がA12と重なった場合も次回のカウントに要求を残す。
         ppu_addr = 0;
-        clk.next(8);
+        clk.next(9);
         ppu_addr = 14'h1000;
         write_mapper(15'h4001, 8'h00);
         $assert(dut.irq_counter == 1);
         clock_irq();
         $assert(dut.irq_counter == 5);
+
+        // 同じ7ドットのLowでもM2との位相によってカウントの有無が変わる。
+        clk.next(3 - dut.m2_phase);
+        ppu_addr = 0;
+        clk.next(7);
+        ppu_addr = 14'h1000;
+        clk.next();
+        $assert(dut.irq_counter == 5);
+        clk.next(5 - dut.m2_phase);
+        ppu_addr = 0;
+        clk.next(7);
+        ppu_addr = 14'h1000;
+        clk.next();
+        $assert(dut.irq_counter == 4);
+
+        // フレーム待機中にM2位相やA12のLow回数を進めない。
+        stall    = 1;
+        ppu_addr = 0;
+        clk.next(12);
+        $assert(dut.a12_low_count == 0);
+        stall    = 0;
+        ppu_addr = 14'h1000;
+        clk.next();
+        $assert(dut.irq_counter == 4);
 
         $finish();
     }

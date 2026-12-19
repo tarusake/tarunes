@@ -27,20 +27,30 @@ pub module mapper_mmc3 (
     var irq_counter  : logic<8>    ;
     var irq_reload   : logic       ;
     var irq_enabled  : logic       ;
-    var a12_low_count: logic<4>    ;
+    var m2_phase     : logic<2>    ;
+    var a12_low_count: logic<2>    ;
     var irq_clock    : logic       ;
 
     // A12が十分長くLowだった後の立ち上がりだけを通知する。
-    assign irq_clock = ppu_addr[12] && a12_low_count == 8;
+    assign irq_clock = ppu_addr[12] && a12_low_count == 3;
 
-    // PPUクロック単位でA12のLow期間を計測する。
+    // CPUコアの実行クロックとは独立に、NTSCの3 PPUクロック周期でM2立ち下がり相当の位相を作る。
+    always_ff {
+        if_reset {
+            m2_phase = 0;
+        } else if !stall {
+            m2_phase = if m2_phase == 2 ? 0 : m2_phase + 1;
+        }
+    }
+
+    // A12がLowの間にM2立ち下がりを3回数える。Highで計数を初期化する。
     always_ff {
         if_reset {
             a12_low_count = 0;
         } else if !stall {
             if (ppu_addr[12]) {
                 a12_low_count = 0;
-            } else if (a12_low_count <: 8) {
+            } else if (m2_phase == 2 && a12_low_count <: 3) {
                 a12_low_count += 1;
             }
         }
