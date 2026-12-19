@@ -16,6 +16,9 @@ module test_apu_pulse_timing_and_duty {
         bus_stall   : bus_stall   ,
         cpubus      : cpubus      ,
         audio_sample: audio_sample,
+        dmc_request : _           ,
+        dmc_address : _           ,
+        dmc_irq     : _           ,
     );
 
     function write_register (
@@ -46,7 +49,7 @@ module test_apu_pulse_timing_and_duty {
         $assert(actual_seq == expected_seq);
         $assert(actual_high == expected_high);
         if (expected_high) {
-            $assert(audio_sample == 8'h9E);
+            $assert(audio_sample == 8'h93);
         } else {
             $assert(audio_sample == 8'h80);
         }

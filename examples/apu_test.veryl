@@ -3,10 +3,15 @@ module test_apu_registers_and_status {
     inst clk: $tb::clock_gen;
     inst rst: $tb::reset_gen ( clk );
 
-    var stall       : logic   ;
-    var bus_stall   : logic   ;
-    var audio_sample: logic<8>;
+    var stall             : logic    ;
+    var bus_stall         : logic    ;
+    var audio_sample      : logic<8> ;
     var noise_shift_before: logic<15>;
+    var dmc_request       : logic    ;
+    var dmc_address       : logic<15>;
+    var dmc_ready         : logic    ;
+    var dmc_data          : logic<8> ;
+    var dmc_irq           : logic    ;
 
     inst cpubus: bus_if::<8, 5>;
 
@@ -17,6 +22,11 @@ module test_apu_registers_and_status {
         bus_stall   : bus_stall   ,
         cpubus      : cpubus      ,
         audio_sample: audio_sample,
+        dmc_request : dmc_request ,
+        dmc_address : dmc_address ,
+        dmc_ready   : dmc_ready   ,
+        dmc_data    : dmc_data    ,
+        dmc_irq     : dmc_irq     ,
     );
 
     function write_register (
@@ -38,6 +48,8 @@ module test_apu_registers_and_status {
         cpubus.ren   = 1;
         cpubus.wen   = 0;
         cpubus.wdata = 0;
+        dmc_ready    = 0;
+        dmc_data     = 0;
 
         rst.assert();
         $display("APU reset: sample=%h status=%h", audio_sample, cpubus.rdata);
@@ -116,6 +128,24 @@ module test_apu_registers_and_status {
         $assert(dut.noise_shift == noise_shift_before);
         clk.next();
         $assert(dut.noise_shift != noise_shift_before);
+
+        // DMCのレジスタ、ステータス、IRQとミキサーの接続を確認する。
+        write_register(5'h10, 8'h8F);
+        write_register(5'h11, 8'h7F);
+        $assert(audio_sample >: 8'h80);
+        write_register(5'h12, 8'hFF);
+        write_register(5'h13, 0);
+        write_register(5'h15, 8'h10);
+        $assert(dmc_request && dmc_address == 15'h7FC0);
+        $assert(cpubus.rdata[4]);
+        dmc_data  = 8'hAA;
+        dmc_ready = 1;
+        clk.next();
+        dmc_ready = 0;
+        clk.next();
+        $assert(!cpubus.rdata[4] && cpubus.rdata[7] && dmc_irq);
+        write_register(5'h15, 0);
+        $assert(!dmc_irq && !cpubus.rdata[7]);
 
         $finish();
     }
