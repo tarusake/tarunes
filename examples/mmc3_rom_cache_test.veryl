@@ -1,0 +1,113 @@
+#[test(test_mmc3_rom_cache)]
+module test_mmc3_rom_cache {
+    inst clk    : $tb::clock_gen;
+    inst rst    : $tb::reset_gen ( clk );
+    inst prg_bus: bus_if::<8, 18>;
+    inst chr_bus: bus_if::<8, 17>;
+    var frame_wait: logic    ;
+    var stall     : logic    ;
+    var req_valid : logic    ;
+    var req_ready : logic    ;
+    var req_addr  : logic<21>;
+    var rsp_valid : logic    ;
+    var rsp_data  : logic<32>;
+    var countdown : logic<3> ;
+    var address   : logic<21>;
+    var requests  : logic<4> ;
+
+    inst dut: mmc3_rom_cache (
+        clk       : clk       ,
+        rst       : rst       ,
+        frame_wait: frame_wait,
+        stall     : stall     ,
+        prg_bus   : prg_bus   ,
+        chr_bus   : chr_bus   ,
+        req_valid : req_valid ,
+        req_ready : req_ready ,
+        req_addr  : req_addr  ,
+        rsp_valid : rsp_valid ,
+        rsp_data  : rsp_data  ,
+    );
+
+    assign req_ready = countdown == 0 && !rsp_valid;
+
+    // SDRAMからの応答を遅延させ、各ROMの物理アドレスとmiss数を検証する。
+    always_ff (clk, rst) {
+        if_reset {
+            countdown = 0;
+            address   = 0;
+            requests  = 0;
+            rsp_valid = 0;
+            rsp_data  = 0;
+        } else {
+            rsp_valid = 0;
+            if (req_valid && req_ready) {
+                address   =  req_addr;
+                countdown =  4;
+                requests  += 1;
+                case (requests) {
+                    0      : $assert(req_addr == 21'h10003);
+                    1      : $assert(req_addr == 21'h10004);
+                    2      : $assert(req_addr == 21'h44);
+                    3      : $assert(req_addr == 21'h04);
+                    default: $assert(0);
+                }
+            } else if (countdown != 0) {
+                countdown -= 1;
+                if (countdown == 1) {
+                    rsp_valid = 1;
+                    case (address) {
+                        21'h10003: rsp_data = 32'h44332211;
+                        21'h10004: rsp_data = 32'h88776655;
+                        21'h44   : rsp_data = 32'hCCBBAA99;
+                        default  : rsp_data = 32'h0F0E0D0C;
+                    }
+                }
+            }
+        }
+    }
+
+    initial {
+        frame_wait    = 0;
+        prg_bus.addr  = 18'h3FFFC;
+        chr_bus.addr  = 0;
+        prg_bus.ren   = 0;
+        chr_bus.ren   = 0;
+        prg_bus.wen   = 0;
+        chr_bus.wen   = 0;
+        prg_bus.wdata = 0;
+        chr_bus.wdata = 0;
+        rst.assert();
+        // PRGとCHRが同時にmissした場合、両方が揃うまでコアを止める。
+        prg_bus.ren = 1;
+        chr_bus.ren = 1;
+        $assert(stall);
+        clk.next(8);
+        $assert(stall && prg_bus.rdata == 0 && chr_bus.rdata == 0);
+        clk.next(12);
+        $assert(!stall && requests == 2);
+        $assert(prg_bus.rdata == 8'h11 && chr_bus.rdata == 8'h55);
+
+        // 同じ32bitワードの他のバイトは追加リクエストなしで読み出せる。
+        prg_bus.addr = 18'h3FFFF;
+        chr_bus.addr = 2;
+        clk.next();
+        $assert(prg_bus.rdata == 8'h44 && chr_bus.rdata == 8'h77 && requests == 2);
+
+        // frame待機中は新規要求を発行せず、前の応答を保持する。
+        frame_wait   = 1;
+        prg_bus.addr = 18'h00100;
+        clk.next(10);
+        $assert(!stall && requests == 2 && prg_bus.rdata == 8'h44);
+        frame_wait = 0;
+        clk.next(15);
+        $assert(!stall && prg_bus.rdata == 8'h99 && requests == 3);
+
+        // 同一キャッシュインデックスのタグが異なるアクセスは再読み出しする。
+        prg_bus.addr = 0;
+        $assert(stall);
+        clk.next(15);
+        $assert(!stall && requests == 4 && prg_bus.rdata == 8'h0C);
+        $finish();
+    }
+}

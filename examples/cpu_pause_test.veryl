@@ -3,6 +3,7 @@ module test_cpu_stall_and_halt {
     inst clk: $tb::clock_gen;
     inst rst: $tb::reset_gen ( clk );
     var stall         : logic    ;
+    var memory_wait   : logic    ;
     var nmi_n         : logic    ;
     var halt          : logic    ;
     var debug_pc      : logic<16>;
@@ -14,6 +15,7 @@ module test_cpu_stall_and_halt {
         clk           : clk           ,
         rst           : rst           ,
         stall         : stall         ,
+        memory_wait   : memory_wait   ,
         nmi_n         : nmi_n         ,
         halt          : halt          ,
         debug_pc      : debug_pc      ,
@@ -44,7 +46,7 @@ module test_cpu_stall_and_halt {
             cpubus.rdata = 0;
             writes       = 0;
             result       = 0;
-        } else {
+        } else if !memory_wait {
             cpubus.rdata = rom(cpubus.addr);
             if (cpubus.wen && cpubus.addr == 16'h0010) {
                 writes = writes + 1;
@@ -54,10 +56,15 @@ module test_cpu_stall_and_halt {
         }
     }
     initial {
-        stall = 0;
-        nmi_n = 1;
-        halt  = 0;
+        stall       = 0;
+        memory_wait = 1;
+        nmi_n       = 1;
+        halt        = 0;
         rst.assert();
+        // 外部ROM待機中はリセットベクタの読出し要求を保持する。
+        clk.next(5);
+        $assert(cpubus.ren && cpubus.addr == 16'hFFFC && debug_pc == 0);
+        memory_wait = 0;
         clk.next(10);
         $display("CPU before stall: pc=%h a=%h", debug_pc, dut.reg_a);
         stall = 1;

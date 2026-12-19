@@ -25,15 +25,16 @@
 /// ストアを実行する。active-lowのNMI入力の立ち下がりを`nmi_pending`に
 /// ラッチし、命令境界に到達するまで保持する。
 pub module cpu (
-    clk           : input   clock                      ,
-    rst           : input   reset                      ,
-    stall         : input   logic                      ,
-    nmi_n         : input   logic                      ,
-    irq_n         : input   logic = 1                  ,
-    halt          : input   logic                      ,
-    debug_pc      : output  logic                  <16>,
-    logic_analizer: output  logic                  <16>,
-    cpubus        : modport bus_if::<8, 16>::master    ,
+    clk           : input   clock                          ,
+    rst           : input   reset                          ,
+    stall         : input   logic                          ,
+    memory_wait   : input   logic                       = 0,
+    nmi_n         : input   logic                          ,
+    irq_n         : input   logic                       = 1,
+    halt          : input   logic                          ,
+    debug_pc      : output  logic                  <16>    ,
+    logic_analizer: output  logic                  <16>    ,
+    cpubus        : modport bus_if::<8, 16>::master        ,
 ) {
     import cpu_pkg::*;
     import nes_pkg::*;
@@ -46,19 +47,19 @@ pub module cpu (
     var reg_pc: logic<16>; // Program counter
     var reg_p : logic<8> ; // Status Register
 
-    var op1             : logic      <8> ;
-    var op2             : logic      <8> ;
-    var ptr_addr        : logic      <8> ;
-    var eff_addr        : logic      <16>;
-    var return_addr     : logic      <16>;
-    var interrupt_vector: logic      <16>;
-    var interrupt_status: logic      <8> ;
-    var inst_len        : logic      <16>;
-    var nmi_n_d         : logic          ;
-    var nmi_pending     : logic          ;
-    var interrupt_pending: logic         ;
-    var decoded_inst    : inst_t         ;
-    var addr_mode       : addr_mode_t    ;
+    var op1              : logic      <8> ;
+    var op2              : logic      <8> ;
+    var ptr_addr         : logic      <8> ;
+    var eff_addr         : logic      <16>;
+    var return_addr      : logic      <16>;
+    var interrupt_vector : logic      <16>;
+    var interrupt_status : logic      <8> ;
+    var inst_len         : logic      <16>;
+    var nmi_n_d          : logic          ;
+    var nmi_pending      : logic          ;
+    var interrupt_pending: logic          ;
+    var decoded_inst     : inst_t         ;
+    var addr_mode        : addr_mode_t    ;
 
     enum cpu_state_t {
         RESET0,
@@ -241,8 +242,8 @@ pub module cpu (
     let _state_debug: logic<64> = debug_cpu_state_str(state);
     // NMIを優先し、IRQは割り込み禁止フラグが解除されている間だけ受け付ける。
     assign interrupt_pending = nmi_pending || (!irq_n && !reg_p[FLAG_INTERRUPT]);
-    assign debug_pc       = reg_pc;
-    assign logic_analizer = {!stall && !halt && state == cpu_state_t::DECODE, reg_pc[6:0], cpubus.rdata,};
+    assign debug_pc          = reg_pc;
+    assign logic_analizer    = {!stall && !memory_wait && !halt && state == cpu_state_t::DECODE, reg_pc[6:0], cpubus.rdata,};
 
     // 現在のステートとCPUレジスタから、外部バスへ出すren・アドレス・データ・書き込み信号を作る。
     // バス信号までalways_ffで作ると、ステートが変わってからアドレスを出すまで1クロック遅れ、
@@ -469,6 +470,7 @@ pub module cpu (
 
         // CPU状態を保持している間は、同じ書き込みサイクルを再発行しない。
         // 読み出しアドレスは保持してよいが、wenだけは必ず止める。
+        // 外部ROM待ち(memory_wait)ではバス要求を保持し、周辺回路側のstallで書き込みを止める。
         if (stall || halt) {
             cpubus.ren = 0;
             cpubus.wen = 0;
@@ -501,7 +503,7 @@ pub module cpu (
             nmi_pending = nmi_pending || (nmi_n_d && !nmi_n);
             nmi_n_d     = nmi_n;
 
-            if (!stall && !halt) {
+            if (!stall && !memory_wait && !halt) {
                 case state {
                     // リセットベクタ下位（$FFFC）を読む。
                     cpu_state_t::RESET0: {
