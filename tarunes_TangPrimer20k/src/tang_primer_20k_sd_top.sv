@@ -12,11 +12,11 @@ module tang_primer_20k_sd_top (
     output wire O_i2s_bclk, O_i2s_lrck, O_i2s_din, O_pa_en,
     output wire [5:0] O_led,
     inout wire [15:0] DDR3_DQ,
-    inout wire [1:0] DDR3_DQS,
+    inout wire [1:0] DDR3_DQS, DDR3_DQS_n,
     output wire [13:0] DDR3_A,
     output wire [2:0] DDR3_BA,
     output wire DDR3_nRAS, DDR3_nCAS, DDR3_nWE, DDR3_nCS,
-    output wire DDR3_CK, DDR3_CKE, DDR3_nRESET, DDR3_ODT,
+    output wire DDR3_CK, DDR3_CK_n, DDR3_CKE, DDR3_nRESET, DDR3_ODT,
     output wire [1:0] DDR3_DM
 );
     wire clk27, clk135, video_lock;
@@ -47,9 +47,9 @@ module tang_primer_20k_sd_top (
         .clk_in(I_clk), .core_clk(clk27), .reset_n(system_reset_n), .ram_clk(ram_clk), .ram_rst_n(ram_rst_n),
         .sd_dat0(sd_dat0), .sd_clk(sd_clk), .sd_cmd(sd_cmd),
         .sd_dat1(sd_dat1), .sd_dat2(sd_dat2), .sd_dat3(sd_dat3),
-        .DDR3_DQ(DDR3_DQ), .DDR3_DQS(DDR3_DQS), .DDR3_A(DDR3_A), .DDR3_BA(DDR3_BA),
+        .DDR3_DQ(DDR3_DQ), .DDR3_DQS(DDR3_DQS), .DDR3_DQS_n(DDR3_DQS_n), .DDR3_A(DDR3_A), .DDR3_BA(DDR3_BA),
         .DDR3_nRAS(DDR3_nRAS), .DDR3_nCAS(DDR3_nCAS), .DDR3_nWE(DDR3_nWE),
-        .DDR3_nCS(DDR3_nCS), .DDR3_CK(DDR3_CK), .DDR3_CKE(DDR3_CKE),
+        .DDR3_nCS(DDR3_nCS), .DDR3_CK(DDR3_CK), .DDR3_CK_n(DDR3_CK_n), .DDR3_CKE(DDR3_CKE),
         .DDR3_nRESET(DDR3_nRESET), .DDR3_ODT(DDR3_ODT), .DDR3_DM(DDR3_DM),
         .rom_req_valid(core_req_valid && core_rst_n), .rom_req_ready(core_req_ready), .rom_req_addr(core_req_addr),
         .rom_rsp_valid(core_rsp_valid), .rom_rsp_data(core_rsp_data),

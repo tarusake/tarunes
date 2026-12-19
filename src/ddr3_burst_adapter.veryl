@@ -1,0 +1,120 @@
+/// 32bitワード要求をGowin DDR3 IPの128bitバーストに変換する。
+/// IPのアドレスはbank、row、columnの順で、columnは16bitワード単位。
+pub module ddr3_burst_adapter (
+    clk          : input  clock     ,
+    rst          : input  reset     ,
+    initialized  : input  logic     ,
+    req_valid    : input  logic     ,
+    req_ready    : output logic     ,
+    req_write    : input  logic     ,
+    req_addr     : input  logic<21> ,
+    req_wdata    : input  logic<32> ,
+    req_wmask    : input  logic<4>  ,
+    rsp_valid    : output logic     ,
+    rsp_rdata    : output logic<32> ,
+    cmd_ready    : input  logic     ,
+    cmd_en       : output logic     ,
+    cmd          : output logic<3>  ,
+    addr         : output logic<28> ,
+    wr_data_rdy  : input  logic     ,
+    wr_data_en   : output logic     ,
+    wr_data      : output logic<128>,
+    wr_data_mask : output logic<16> ,
+    rd_data_valid: input  logic     ,
+    rd_data      : input  logic<128>,
+) {
+    enum state_t {
+        IDLE,
+        WRITE,
+        READ,
+        RESPONSE,
+    }
+    var state      : state_t    ;
+    var word_addr  : logic  <21>;
+    var word_data  : logic  <32>;
+    var word_mask  : logic  <4> ;
+    var burst_addr : logic  <27>;
+    var lane       : logic  <2> ;
+    var write_ready: logic      ;
+
+    assign burst_addr  = {5'b0, word_addr[20:2], 3'b0};
+    assign addr        = {1'b0, burst_addr[12:10], burst_addr[26:13], burst_addr[9:0]};
+    assign lane        = word_addr[1:0];
+    assign req_ready   = initialized && state == state_t::IDLE;
+    assign write_ready = state == state_t::WRITE && cmd_ready && wr_data_rdy;
+    assign cmd         = if state == state_t::WRITE ? 3'd0 : 3'd1;
+    assign cmd_en      = initialized && (write_ready || (state == state_t::READ && cmd_ready));
+    assign wr_data_en  = initialized && write_ready;
+
+    // バースト内の対象32bitだけを書き込み、残りのバイトにはマスクをかける。
+    always_comb {
+        wr_data      = 0;
+        wr_data_mask = 16'hFFFF;
+        case lane {
+            0: {
+                wr_data[31:0]     = word_data;
+                wr_data_mask[3:0] = ~word_mask;
+            }
+            1: {
+                wr_data[63:32]    = word_data;
+                wr_data_mask[7:4] = ~word_mask;
+            }
+            2: {
+                wr_data[95:64]     = word_data;
+                wr_data_mask[11:8] = ~word_mask;
+            }
+            3: {
+                wr_data[127:96]     = word_data;
+                wr_data_mask[15:12] = ~word_mask;
+            }
+        }
+    }
+
+    // 要求を保持し、IPが受理できるクロックにコマンドを発行する。
+    // 読み出しはバーストの到着後に対象ワードを返す。
+    always_ff {
+        if_reset {
+            state     = state_t::IDLE;
+            word_addr = 0;
+            word_data = 0;
+            word_mask = 0;
+            rsp_valid = 0;
+            rsp_rdata = 0;
+        } else {
+            rsp_valid = 0;
+            case state {
+                state_t::IDLE: {
+                    if req_valid && req_ready {
+                        word_addr = req_addr;
+                        word_data = req_wdata;
+                        word_mask = req_wmask;
+                        state     = if req_write ? state_t::WRITE : state_t::READ;
+                    }
+                }
+                state_t::WRITE: {
+                    if cmd_en {
+                        rsp_valid = 1;
+                        state     = state_t::IDLE;
+                    }
+                }
+                state_t::READ: {
+                    if cmd_en {
+                        state = state_t::RESPONSE;
+                    }
+                }
+                state_t::RESPONSE: {
+                    if rd_data_valid {
+                        case lane {
+                            0: rsp_rdata = rd_data[31:0];
+                            1: rsp_rdata = rd_data[63:32];
+                            2: rsp_rdata = rd_data[95:64];
+                            3: rsp_rdata = rd_data[127:96];
+                        }
+                        rsp_valid = 1;
+                        state     = state_t::IDLE;
+                    }
+                }
+            }
+        }
+    }
+}

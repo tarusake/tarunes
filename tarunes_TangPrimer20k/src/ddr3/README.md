@@ -1,5 +1,6 @@
-# DDR3 controller
+# DDR3 Memory Interface
 
-`ddr3_controller.v` is imported without modification from [nand2mario/ddr3-tang-primer-20k](https://github.com/nand2mario/ddr3-tang-primer-20k) at commit `a6d866d2369eb27e99cedee6c0cb8a09f311fa57` (Apache License 2.0, included in LICENSE).
+Primer 20K uses Gowin's DDR3 Memory Interface IP from the [Sipeed official DDR3 test](https://github.com/sipeed/TangPrimer-20K-example/tree/e469df4c0c9c41824f405a8515decf24ef1e8e6f/DDR-test/LicheeTang20K_DDR_Test).
+The encrypted IP is downloaded into the ignored `.build` directory on the first build, with its SHA-256 verified. Set `GOWIN_DDR3_IP` to a local compatible `ddr3_memory_interface.v` to use an existing generated IP file.
 
-The PLL and DDR3 pin constraints follow the reference configuration, with the memory clock reduced to 324 MHz and the user clock to 81 MHz for timing margin. The ROM loader uses the separate Veryl 32-bit word adapter and schedules refreshes.
+The DDR3 memory clock is 398.25 MHz and the 1:4 user clock is 99.5625 MHz, following the official test configuration. The Veryl burst adapter handles 32-bit word requests and byte masks within the IP's 128-bit interface.

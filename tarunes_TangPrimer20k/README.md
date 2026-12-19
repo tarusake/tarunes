@@ -64,7 +64,7 @@ openFPGALoader -b tangprimer20k tarunes_TangPrimer20k/sd_nes/impl/pnr/tarunes_ta
 LED4の点灯後にNESコアが起動します。HDMI、I2S、外部SFCコントローラは既存のDockのピン配置を使用します。
 T3のキーをStart入力にも割り当てています。S0でROMを再ロードします。
 
-SDカードとNESコアは27 MHz、DDR3は324 MHz（データレート648 MT/s）、DDR3のユーザー回路は81 MHzで動作します。
-DDR3のPHYには [nand2mario/ddr3-tang-primer-20k](https://github.com/nand2mario/ddr3-tang-primer-20k) を使用し、
-32bitメモリ要求を16bit転送へ変換するVerylアダプタと、クロック間の要求・応答ハンドシェイクを組み合わせています。
+SDカードとNESコアは27 MHz、DDR3は398.25 MHz（データレート796.5 MT/s）、DDR3のユーザー回路は99.5625 MHzで動作します。
+DDR3には[Sipeed公式DDR3テスト](https://github.com/sipeed/TangPrimer-20K-example/tree/e469df4c0c9c41824f405a8515decf24ef1e8e6f/DDR-test/LicheeTang20K_DDR_Test)と同じGowin DDR3 Memory Interface IPを使用します。
+初回ビルドでIPを取得し、32bitメモリ要求を128bitバーストへ変換するVerylアダプタを通してアクセスします。
 SDカードには書き込みません。

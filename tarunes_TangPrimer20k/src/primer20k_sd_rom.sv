@@ -7,11 +7,11 @@ module primer20k_sd_rom (
     input wire sd_dat0,
     output wire sd_clk, sd_cmd, sd_dat1, sd_dat2, sd_dat3,
     inout wire [15:0] DDR3_DQ,
-    inout wire [1:0] DDR3_DQS,
+    inout wire [1:0] DDR3_DQS, DDR3_DQS_n,
     output wire [13:0] DDR3_A,
     output wire [2:0] DDR3_BA,
     output wire DDR3_nRAS, DDR3_nCAS, DDR3_nWE, DDR3_nCS,
-    output wire DDR3_CK, DDR3_CKE, DDR3_nRESET, DDR3_ODT,
+    output wire DDR3_CK, DDR3_CK_n, DDR3_CKE, DDR3_nRESET, DDR3_ODT,
     output wire [1:0] DDR3_DM,
     input wire rom_req_valid,
     output wire rom_req_ready,
@@ -20,10 +20,9 @@ module primer20k_sd_rom (
     output wire [31:0] rom_rsp_data,
     output wire sd_initialized, file_found, ram_ready, loaded, boot_ready, error
 );
-    wire fast_clk, phase_clk, pll_lock;
+    wire fast_clk, pll_lock;
     primer20k_ddr3_clock pll (
-        .clkin(clk_in), .clkout(fast_clk), .clkoutp(phase_clk),
-        .clkoutd(ram_clk), .lock(pll_lock)
+        .clkin(clk_in), .clkout(fast_clk), .lock(pll_lock), .reset(!reset_n)
     );
     wire system_reset_n = reset_n && pll_lock;
     logic [1:0] reset_sync = 0;
@@ -85,34 +84,40 @@ module primer20k_sd_rom (
         .ram_rsp_valid(rsp_valid), .ram_rsp_data(rsp_data)
     );
 
-    wire phy_busy, phy_data_ready, write_level_done, read_calib_done;
-    wire phy_read, phy_write, phy_refresh;
-    wire [25:0] phy_addr;
-    wire [15:0] phy_wdata, phy_rdata;
+    wire init_calib_complete;
+    wire cmd_ready, cmd_en, wr_data_rdy, wr_data_en, rd_data_valid;
+    wire [2:0] cmd;
+    wire [27:0] addr;
+    wire [127:0] wr_data, rd_data;
+    wire [15:0] wr_data_mask;
 
-    tarunes_ddr3_word_adapter #(.REFRESH_CYCLES(550)) adapter (
-        .clk(ram_clk), .rst(ram_rst_n), .req_valid(req_valid), .req_ready(req_ready),
-        .req_write(req_write), .req_addr(req_addr), .req_wdata(req_wdata), .req_wmask(req_wmask),
-        .rsp_valid(rsp_valid), .rsp_rdata(rsp_data), .initialized(ddr_ready),
-        .phy_calibrated(write_level_done && read_calib_done),
-        .phy_busy(phy_busy), .phy_data_ready(phy_data_ready), .phy_rdata(phy_rdata),
-        .phy_addr(phy_addr), .phy_wdata(phy_wdata), .phy_read(phy_read),
-        .phy_write(phy_write), .phy_refresh(phy_refresh)
+    assign ddr_ready = init_calib_complete;
+    tarunes_ddr3_burst_adapter adapter (
+        .clk(ram_clk), .rst(ram_rst_n), .initialized(ddr_ready),
+        .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
+        .req_addr(req_addr), .req_wdata(req_wdata), .req_wmask(req_wmask),
+        .rsp_valid(rsp_valid), .rsp_rdata(rsp_data),
+        .cmd_ready(cmd_ready), .cmd_en(cmd_en), .cmd(cmd), .addr(addr),
+        .wr_data_rdy(wr_data_rdy), .wr_data_en(wr_data_en),
+        .wr_data(wr_data), .wr_data_mask(wr_data_mask),
+        .rd_data_valid(rd_data_valid), .rd_data(rd_data)
     );
 
-    // 1Gb x16 DDR3の行アドレスは13bit。上位の未使用アドレスを0に固定する。
-    assign DDR3_A[13] = 1'b0;
-    ddr3_controller #(.ROW_WIDTH(13), .COL_WIDTH(10)) phy (
-        .pclk(ram_clk), .fclk(fast_clk), .ck(phase_clk), .resetn(ram_rst_n),
-        .rd(phy_read), .wr(phy_write), .refresh(phy_refresh),
-        .addr(phy_addr), .din(phy_wdata), .dout(phy_rdata), .dout128(),
-        .data_ready(phy_data_ready), .busy(phy_busy),
-        .write_level_done(write_level_done), .read_calib_done(read_calib_done),
-        .wstep(), .rclkpos(), .rclksel(), .debug(),
-        .DDR3_DQ(DDR3_DQ), .DDR3_DQS(DDR3_DQS), .DDR3_A(DDR3_A[12:0]),
-        .DDR3_BA(DDR3_BA), .DDR3_nRAS(DDR3_nRAS), .DDR3_nCAS(DDR3_nCAS),
-        .DDR3_nWE(DDR3_nWE), .DDR3_nCS(DDR3_nCS), .DDR3_CK(DDR3_CK),
-        .DDR3_CKE(DDR3_CKE), .DDR3_nRESET(DDR3_nRESET), .DDR3_ODT(DDR3_ODT),
-        .DDR3_DM(DDR3_DM)
+    // 公式DDR3テストと同じ1:4クロック比、BL8のIPを使用する。
+    // 1回のコマンドで128bitを転送し、リフレッシュとキャリブレーションはIPが管理する。
+    assign DDR3_nCS = 1'b0;
+    DDR3_Memory_Interface_Top phy (
+        .clk(clk_in), .memory_clk(fast_clk), .pll_lock(pll_lock), .rst_n(reset_n),
+        .app_burst_number(6'd0), .cmd_ready(cmd_ready), .cmd(cmd), .cmd_en(cmd_en), .addr(addr),
+        .wr_data_rdy(wr_data_rdy), .wr_data(wr_data), .wr_data_en(wr_data_en),
+        .wr_data_end(wr_data_en), .wr_data_mask(wr_data_mask),
+        .rd_data(rd_data), .rd_data_valid(rd_data_valid), .rd_data_end(),
+        .sr_req(1'b0), .ref_req(1'b0), .sr_ack(), .ref_ack(),
+        .init_calib_complete(init_calib_complete), .clk_out(ram_clk), .burst(1'b1), .ddr_rst(),
+        .O_ddr_addr(DDR3_A), .O_ddr_ba(DDR3_BA), .O_ddr_cs_n(),
+        .O_ddr_ras_n(DDR3_nRAS), .O_ddr_cas_n(DDR3_nCAS), .O_ddr_we_n(DDR3_nWE),
+        .O_ddr_clk(DDR3_CK), .O_ddr_clk_n(DDR3_CK_n), .O_ddr_cke(DDR3_CKE),
+        .O_ddr_odt(DDR3_ODT), .O_ddr_reset_n(DDR3_nRESET), .O_ddr_dqm(DDR3_DM),
+        .IO_ddr_dq(DDR3_DQ), .IO_ddr_dqs(DDR3_DQS), .IO_ddr_dqs_n(DDR3_DQS_n)
     );
 endmodule

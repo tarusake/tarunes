@@ -5,11 +5,13 @@ set source_dir [file normalize [file join $script_dir ../src]]
 cd $script_dir
 
 set_device -name GW2A-18C GW2A-LV18PG256C8/I7
-foreach name {sd_spi fat32_reader rom_sdram_loader ddr3_word_adapter rom_read_cdc} {
+foreach name {sd_spi fat32_reader rom_sdram_loader ddr3_burst_adapter rom_read_cdc} {
     add_file [file join $repo_root target ${name}.sv]
 }
 add_file [file join $repo_root src sd_rom_boot.sv]
-foreach name {ddr3/primer20k_ddr3_clock.sv ddr3/ddr3_controller.v primer20k_sd_rom.sv} {
+source [file join $source_dir ddr3 fetch_ip.tcl]
+add_file [primer20k_ddr3_ip $source_dir]
+foreach name {ddr3/primer20k_ddr3_clock.sv primer20k_sd_rom.sv} {
     add_file [file join $source_dir $name]
 }
 add_file [file join $script_dir sd_ddr3_probe_top.sv]

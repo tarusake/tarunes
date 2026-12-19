@@ -9,7 +9,9 @@ foreach path [lsort [glob [file join $repo_root target *.sv]]] {
     add_file $path
 }
 add_file [file join $repo_root src sd_rom_boot.sv]
-foreach name {gowin_rpll/gowin_pll_27_to_135.v gowin_tmds_output.sv ddr3/primer20k_ddr3_clock.sv ddr3/ddr3_controller.v primer20k_sd_rom.sv tang_primer_20k_sd_top.sv} {
+source [file join $source_dir ddr3 fetch_ip.tcl]
+add_file [primer20k_ddr3_ip $source_dir]
+foreach name {gowin_rpll/gowin_pll_27_to_135.v gowin_tmds_output.sv ddr3/primer20k_ddr3_clock.sv primer20k_sd_rom.sv tang_primer_20k_sd_top.sv} {
     add_file [file join $source_dir $name]
 }
 # 共通の基板ピンとDDR3・SDのピン制約を1つのファイルにまとめる。
