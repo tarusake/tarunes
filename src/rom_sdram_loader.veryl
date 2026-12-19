@@ -1,0 +1,175 @@
+/// ファイルのバイト列をSDRAMに連続格納し、全データのCRC32を読み戻して照合する。
+/// iNESヘッダも含めてそのまま格納するため、ROMのバンク変換は読み出し側で行う。
+pub module rom_sdram_loader (
+    clk        : input  clock    ,
+    rst        : input  reset    ,
+    file_found : input  logic    ,
+    file_size  : input  logic<32>,
+    file_valid : input  logic    ,
+    file_data  : input  logic<8> ,
+    file_done  : input  logic    ,
+    file_error : input  logic    ,
+    file_ready : output logic    ,
+    initialized: input  logic    ,
+    req_ready  : input  logic    ,
+    req_valid  : output logic    ,
+    req_write  : output logic    ,
+    req_addr   : output logic<21>,
+    req_wdata  : output logic<32>,
+    req_wmask  : output logic<4> ,
+    rsp_valid  : input  logic    ,
+    rsp_rdata  : input  logic<32>,
+    loaded     : output logic    ,
+    verified   : output logic    ,
+    error      : output logic    ,
+) {
+    enum state_t {
+        WAIT_FILE,
+        PACK,
+        WRITE_REQ,
+        WRITE_RSP,
+        WAIT_FILE_DONE,
+        READ_REQ,
+        READ_RSP,
+        VERIFY,
+        DONE,
+        ERROR,
+    }
+    var state      : state_t    ;
+    var length     : logic  <32>;
+    var remaining  : logic  <32>;
+    var word_addr  : logic  <21>;
+    var word_data  : logic  <32>;
+    var word_mask  : logic  <4> ;
+    var byte_index : logic  <2> ;
+    var load_crc   : logic  <32>;
+    var read_crc   : logic  <32>;
+    var verify_byte: logic  <8> ;
+
+    assign file_ready  = state == state_t::PACK;
+    assign req_valid   = state == state_t::WRITE_REQ || state == state_t::READ_REQ;
+    assign req_write   = state == state_t::WRITE_REQ;
+    assign req_addr    = word_addr;
+    assign req_wdata   = word_data;
+    assign req_wmask   = word_mask;
+    assign verify_byte = word_data[7:0];
+    assign verified    = state == state_t::DONE;
+    assign error       = state == state_t::ERROR;
+
+    // IEEE CRC32を1バイト更新する。比較には同じ初期値を使うため最終XORは不要。
+    function crc32_byte (
+        crc : input logic<32>,
+        data: input logic<8> ,
+    ) -> logic<32> {
+        var value: logic<32>;
+        value = crc ^ data;
+        for _i in 0..8 {
+            value = (value >> 1) ^ (if value[0] ? 32'hEDB88320 : 0);
+        }
+        return value;
+    }
+
+    // 4バイトをまとめて書き込み、ファイルの末尾まで受信した後にSDRAMを読み戻す。
+    always_ff {
+        if_reset {
+            state      = state_t::WAIT_FILE;
+            length     = 0;
+            remaining  = 0;
+            word_addr  = 0;
+            word_data  = 0;
+            word_mask  = 0;
+            byte_index = 0;
+            load_crc   = 32'hFFFFFFFF;
+            read_crc   = 32'hFFFFFFFF;
+            loaded     = 0;
+        } else if file_error {
+            state = state_t::ERROR;
+        } else {
+            case (state) {
+                state_t::WAIT_FILE: {
+                    if (file_found && initialized) {
+                        if (file_size == 0 || file_size >: 32'h00800000) {
+                            state = state_t::ERROR;
+                        } else {
+                            length    = file_size;
+                            remaining = file_size;
+                            state     = state_t::PACK;
+                        }
+                    }
+                }
+                state_t::PACK: {
+                    if (file_valid) {
+                        case (byte_index) {
+                            0: word_data[7:0]   = file_data;
+                            1: word_data[15:8]  = file_data;
+                            2: word_data[23:16] = file_data;
+                            3: word_data[31:24] = file_data;
+                        }
+                        word_mask[byte_index] =  1;
+                        load_crc              =  crc32_byte(load_crc, file_data);
+                        remaining             -= 1;
+                        byte_index            += 1;
+                        if (byte_index == 3 || remaining == 1) {
+                            state = state_t::WRITE_REQ;
+                        }
+                    } else if (file_done) {
+                        state = state_t::ERROR;
+                    }
+                }
+                state_t::WRITE_REQ: {
+                    if (req_ready) {
+                        state = state_t::WRITE_RSP;
+                    }
+                }
+                state_t::WRITE_RSP: {
+                    if (rsp_valid) {
+                        if (remaining == 0) {
+                            state = state_t::WAIT_FILE_DONE;
+                        } else {
+                            word_addr  += 1;
+                            word_data  =  0;
+                            word_mask  =  0;
+                            byte_index =  0;
+                            state      =  state_t::PACK;
+                        }
+                    }
+                }
+                state_t::WAIT_FILE_DONE: {
+                    if (file_done) {
+                        loaded     = 1;
+                        remaining  = length;
+                        word_addr  = 0;
+                        byte_index = 0;
+                        state      = state_t::READ_REQ;
+                    }
+                }
+                state_t::READ_REQ: {
+                    if (req_ready) {
+                        state = state_t::READ_RSP;
+                    }
+                }
+                state_t::READ_RSP: {
+                    if (rsp_valid) {
+                        word_data  = rsp_rdata;
+                        byte_index = 0;
+                        state      = state_t::VERIFY;
+                    }
+                }
+                state_t::VERIFY: {
+                    let crc_next  : logic<32> = crc32_byte(read_crc, verify_byte);
+                    read_crc   =   crc_next;
+                    remaining  -=  1;
+                    word_data  >>= 8;
+                    byte_index +=  1;
+                    if (remaining == 1) {
+                        state = if crc_next == load_crc ? state_t::DONE : state_t::ERROR;
+                    } else if (byte_index == 3) {
+                        word_addr += 1;
+                        state     =  state_t::READ_REQ;
+                    }
+                }
+                default: {}
+            }
+        }
+    }
+}

@@ -1,0 +1,139 @@
+#[test(test_rom_sdram_loader)]
+module test_rom_sdram_loader {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+    var file_found : logic    ;
+    var file_size  : logic<32>;
+    var file_valid : logic    ;
+    var file_data  : logic<8> ;
+    var file_done  : logic    ;
+    var file_ready : logic    ;
+    var initialized: logic    ;
+    var req_ready  : logic    ;
+    var req_valid  : logic    ;
+    var req_write  : logic    ;
+    var req_addr   : logic<21>;
+    var req_wdata  : logic<32>;
+    var req_wmask  : logic<4> ;
+    var rsp_valid  : logic    ;
+    var rsp_rdata  : logic<32>;
+    var loaded     : logic    ;
+    var verified   : logic    ;
+    var error      : logic    ;
+
+    inst dut: rom_sdram_loader (
+        clk        : clk        ,
+        rst        : rst        ,
+        file_found : file_found ,
+        file_size  : file_size  ,
+        file_valid : file_valid ,
+        file_data  : file_data  ,
+        file_done  : file_done  ,
+        file_error : 0          ,
+        file_ready : file_ready ,
+        initialized: initialized,
+        req_ready  : req_ready  ,
+        req_valid  : req_valid  ,
+        req_write  : req_write  ,
+        req_addr   : req_addr   ,
+        req_wdata  : req_wdata  ,
+        req_wmask  : req_wmask  ,
+        rsp_valid  : rsp_valid  ,
+        rsp_rdata  : rsp_rdata  ,
+        loaded     : loaded     ,
+        verified   : verified   ,
+        error      : error      ,
+    );
+
+    var sent         : logic<4>     ;
+    var pending      : logic        ;
+    var memory       : logic<32> [3];
+    var corrupt_read : logic        ;
+    var response_data: logic<32>    ;
+    var writes       : logic<3>     ;
+    var reads        : logic<3>     ;
+    assign file_valid = file_found && sent <: 9;
+    assign file_data  = 8'h31 + sent;
+    assign file_done  = sent == 9;
+    assign req_ready  = initialized && !pending;
+
+    // 9バイトの既知CRC32データと、書き込みマスク付きSDRAMの応答を模擬する。
+    always_ff (clk, rst) {
+        if_reset {
+            sent          = 0;
+            pending       = 0;
+            memory        = '{default: 32'hA5A5A5A5};
+            response_data = 0;
+            rsp_valid     = 0;
+            rsp_rdata     = 0;
+            writes        = 0;
+            reads         = 0;
+        } else {
+            rsp_valid = 0;
+            if (file_valid && file_ready) {
+                sent += 1;
+            }
+            if (pending) {
+                pending   = 0;
+                rsp_valid = 1;
+                rsp_rdata = response_data;
+            } else if (req_valid && req_ready) {
+                $assert(req_addr <: 3);
+                pending = 1;
+                if (req_write) {
+                    $assert(req_addr == writes);
+                    $assert(req_wmask == (if req_addr == 2 ? 4'b0001 : 4'b1111));
+                    if (req_wmask[0]) {
+                        memory[req_addr][7:0]   =  req_wdata[7:0];
+                    }
+                    if (req_wmask[1]) {
+                        memory[req_addr][15:8]  =  req_wdata[15:8];
+                    }
+                    if (req_wmask[2]) {
+                        memory[req_addr][23:16] =  req_wdata[23:16];
+                    }
+                    if (req_wmask[3]) {
+                        memory[req_addr][31:24] =  req_wdata[31:24];
+                    }
+                    writes                  += 1;
+                } else {
+                    $assert(req_addr == reads);
+                    response_data =  memory[req_addr] ^ (if corrupt_read && req_addr == 1 ? 1 : 0);
+                    reads         += 1;
+                }
+            }
+        }
+    }
+
+    initial {
+        initialized  = 0;
+        file_found   = 1;
+        file_size    = 9;
+        corrupt_read = 0;
+        rst.assert();
+        clk.next(20);
+        $assert(sent == 0 && !file_ready);
+
+        initialized = 1;
+        clk.next(100);
+        $assert(loaded && verified && !error);
+        $assert(writes == 3 && reads == 3);
+        $assert(memory[0] == 32'h34333231);
+        $assert(memory[1] == 32'h38373635);
+        $assert(memory[2] == 32'hA5A5A539);
+        $assert(dut.load_crc == 32'h340BC6D9);
+
+        // SDRAMからの読み戻しに誤りがあれば検証失敗にする。
+        corrupt_read = 1;
+        rst.assert();
+        clk.next(100);
+        $assert(loaded && !verified && error);
+
+        // SDRAM容量を超えるファイルは転送前に拒否する。
+        file_size = 32'h00800001;
+        rst.assert();
+        clk.next(20);
+        $assert(error && !loaded && sent == 0);
+        $finish();
+    }
+}
