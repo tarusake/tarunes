@@ -148,6 +148,14 @@ module test_ppu_register_access {
         write_register(3'h1, 8'h01);
         $assert(pixel_index == 6'h20);
 
+        // palette readの上位2bitは内部I/O bus、下位6bitはグレースケール設定後の値となる。
+        set_ppu_address(14'h3F00);
+        write_register(3'h1, 8'hC0);
+        read_ppudata(8'hEA);
+        set_ppu_address(14'h3F00);
+        write_register(3'h1, 8'hC1);
+        read_ppudata(8'hE0);
+
         // パレット読み出しは即座に値を返す一方、PPUDATAのread bufferには
         // 対応する$2Fxxのネームテーブル値を取り込む。
         clk.next(2);

@@ -91,6 +91,7 @@ pub module ppu (
     var sprite_zero_hit    : logic        ;
     var sprite_overflow_hit: logic        ;
     var ppu_data_buffer    : logic<8>     ;
+    var ppu_io_bus         : logic<8>     ;
 
     enum ppu_data_read_state_t {
         IDLE,
@@ -142,6 +143,7 @@ pub module ppu (
             palette_ram         = '{default: 0};
             oam                 = '{default: 0};
             ppu_data_buffer     = 0;
+            ppu_io_bus          = 0;
             ppu_data_read_state = ppu_data_read_state_t::IDLE;
         } else if !frame_wait {
             case (ppu_data_read_state) {
@@ -171,9 +173,9 @@ pub module ppu (
             }
 
             if (cpubus.wen) {
-                // PPUレジスタへの書き込み値は内部I/O busに残り、
-                // PPUSTATUS読み出し時の下位5bitとして現れる。
-                reg_status.open_bus = cpubus.wdata[4:0];
+                // PPUレジスタへの書き込み値は内部I/O busに残る。
+                // PPUSTATUSの下位5bitとpalette readの上位2bitはこの値を返す。
+                ppu_io_bus = cpubus.wdata;
                 case (cpubus.addr) {
                     PPUCTRL_ADDR: {
                         reg_ctrl     = cpubus.wdata;
@@ -239,7 +241,8 @@ pub module ppu (
             } else if (cpubus.ren) {
                 case (cpubus.addr) {
                     PPUSTATUS_ADDR: {
-                        cpubus.rdata      = reg_status;
+                        cpubus.rdata      = {reg_status, ppu_io_bus[4:0]};
+                        ppu_io_bus        = cpubus.rdata;
                         reg_status.vblank = 0;
                         reg_w             = 0;
                     }
@@ -258,13 +261,16 @@ pub module ppu (
                                 cpubus.rdata = oam[reg_oam_addr[7:2]].x;
                             }
                         }
-                        reg_status.open_bus = cpubus.rdata[4:0];
+                        ppu_io_bus = cpubus.rdata;
                     }
                     PPUDATA_ADDR: {
                         if (is_palette_addr(reg_v)) {
                             // パレット値は遅延させずに返すが、内部read bufferは
                             // パレット領域の裏にミラーされたネームテーブルから更新する。
-                            cpubus.rdata        = palette_ram[palette_addr(reg_v[4:0])];
+                            let palette_data       : logic<6> = palette_ram[palette_addr(reg_v[4:0])][5:0];
+                            cpubus.rdata        = {
+                                ppu_io_bus[7:6], if reg_mask.greyscale ? palette_data & 6'h30 : palette_data
+                            };
                             ppu_addr_cpu        = reg_v[13:0] - 14'h1000;
                             ppu_data_read_state = ppu_data_read_state_t::WAIT_RESPONSE;
                         } else {
@@ -273,11 +279,11 @@ pub module ppu (
                             ppu_data_read_state = ppu_data_read_state_t::WAIT_RESPONSE;
                         }
 
-                        reg_v               = reg_v + (if reg_ctrl.vram_increment ? 32 : 1);
-                        reg_status.open_bus = cpubus.rdata[4:0];
+                        reg_v      = reg_v + (if reg_ctrl.vram_increment ? 32 : 1);
+                        ppu_io_bus = cpubus.rdata;
                     }
                     default: {
-                        cpubus.rdata = 0;
+                        cpubus.rdata = ppu_io_bus;
                     }
                 }
             }

@@ -22,10 +22,9 @@ package ppu_pkg {
     }
 
     struct ppu_status_t {
-        vblank         : logic   ,
-        sprite0_hit    : logic   ,
-        sprite_overflow: logic   ,
-        open_bus       : logic<5>,
+        vblank         : logic,
+        sprite0_hit    : logic,
+        sprite_overflow: logic,
     }
 
     struct oam_t {
