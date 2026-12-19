@@ -29,6 +29,7 @@ pub module cpu (
     rst           : input   reset                      ,
     stall         : input   logic                      ,
     nmi_n         : input   logic                      ,
+    irq_n         : input   logic = 1                  ,
     halt          : input   logic                      ,
     debug_pc      : output  logic                  <16>,
     logic_analizer: output  logic                  <16>,
@@ -55,6 +56,7 @@ pub module cpu (
     var inst_len        : logic      <16>;
     var nmi_n_d         : logic          ;
     var nmi_pending     : logic          ;
+    var interrupt_pending: logic         ;
     var decoded_inst    : inst_t         ;
     var addr_mode       : addr_mode_t    ;
 
@@ -237,6 +239,8 @@ pub module cpu (
     }
 
     let _state_debug: logic<64> = debug_cpu_state_str(state);
+    // NMIを優先し、IRQは割り込み禁止フラグが解除されている間だけ受け付ける。
+    assign interrupt_pending = nmi_pending || (!irq_n && !reg_p[FLAG_INTERRUPT]);
     assign debug_pc       = reg_pc;
     assign logic_analizer = {!stall && !halt && state == cpu_state_t::DECODE, reg_pc[6:0], cpubus.rdata,};
 
@@ -263,11 +267,11 @@ pub module cpu (
                 cpubus.addr = RESET_VECTOR + 1;
                 cpubus.ren  = 1;
             }
-            // 通常はPCを読み、NMI開始時は復帰PC上位をスタックへ書く。
+            // 通常はPCを読み、割り込み開始時は復帰PC上位をスタックへ書く。
             cpu_state_t::FETCH: {
                 cpubus.addr = reg_pc;
                 cpubus.ren  = 1;
-                if (nmi_pending) {
+                if (interrupt_pending) {
                     cpubus.addr  = {8'h01, reg_sp};
                     cpubus.ren   = 0;
                     cpubus.wdata = reg_pc[15:8];
@@ -513,13 +517,13 @@ pub module cpu (
                         reg_pc[15:8] = cpubus.rdata;
                         state        = cpu_state_t::FETCH;
                     }
-                    // PCが指すオペコードを読む。NMIも命令境界のここで開始する。
+                    // PCが指すオペコードを読む。割り込みも命令境界のここで開始する。
                     cpu_state_t::FETCH: {
-                        if (nmi_pending) {
-                            nmi_pending      = 0;
+                        if (interrupt_pending) {
                             return_addr      = reg_pc;
-                            interrupt_vector = NMI_VECTOR;
-                            // NMIで積むステータスはB=0、常に1として扱うbit 5は1にする。
+                            interrupt_vector = if nmi_pending ? NMI_VECTOR : IRQ_VECTOR;
+                            nmi_pending      = 0;
+                            // ハードウェア割り込みで積むステータスはB=0、bit 5は1にする。
                             interrupt_status = reg_p & 8'hEF | 8'h20;
                             reg_sp           = reg_sp - 1;
                             state            = cpu_state_t::INT_PUSH_LO;
