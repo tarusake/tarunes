@@ -398,8 +398,8 @@ pub module ppu (
 
     // 走査線評価中に9個目のスプライトを見つけたサイクルだけ通知する。
     always_comb {
-        sprite_overflow_hit = visible && cycle <: 64 && sprite_eval_line <: 240 && eval_sprite_count >= 8
-            && sprite_on_line(sprite_eval_line, oam[cycle[5:0]].y, reg_ctrl.sprite_size);
+        sprite_overflow_hit = rendering_enabled && visible && cycle <: 64 && sprite_eval_line <: 240
+            && eval_sprite_count >= 8 && sprite_on_line(sprite_eval_line, oam[cycle[5:0]].y, reg_ctrl.sprite_size);
     }
 
     // VRAMとキャラクタROMからデータを取ってくる
@@ -497,7 +497,7 @@ pub module ppu (
                     eval_sprite_count   = 0;
                 }
 
-                if (cycle <: 64 && sprite_eval_line <: 240) {
+                if (rendering_enabled && cycle <: 64 && sprite_eval_line <: 240) {
                     let oam_index      : logic<6> = cycle[5:0];
                     let sprite_oam_y   : logic<8> = oam[oam_index].y;
                     let sprite_oam_attr: logic<8> = oam[oam_index].attr;

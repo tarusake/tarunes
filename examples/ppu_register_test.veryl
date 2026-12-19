@@ -191,12 +191,17 @@ module test_ppu_register_access {
         clk.next();
         frame_sync = 0;
         clk.next(16);
-        $assert(dut.reg_status.sprite_overflow);
-        $assert(dut.eval_sprite_row[0] == 4'd15);
+        $assert(!dut.reg_status.sprite_overflow);
 
-        // 8x16の最下行は奇数tile側となり、tile番号bit 0で選んだbank 1を参照する。
-        clk.next(242);
-        $assert(dut.ppu_addr_render == 14'h1037);
+        // 描画を有効にすると、次の走査線評価でoverflowと8x16の行番号が更新される。
+        write_register(3'h1, 8'h10);
+        clk.next(341);
+        $assert(dut.reg_status.sprite_overflow);
+        $assert(dut.eval_sprite_row[0] == 4'd14);
+
+        // 8x16の下半分は奇数tile側となり、tile番号bit 0で選んだbank 1を参照する。
+        clk.next(240);
+        $assert(dut.ppu_addr_render == 14'h1036);
 
         $finish();
     }
