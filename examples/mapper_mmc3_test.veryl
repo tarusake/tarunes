@@ -151,6 +151,35 @@ module test_mapper_mmc3_bank_mapping {
         clock_irq();
         $assert(irq);
 
+        // IRQ禁止書き込みとA12が重なってもカウンタは進み、IRQ出力は解除する。
+        write_mapper(15'h4001, 8'h00);
+        clock_irq();
+        clock_irq();
+        $assert(dut.irq_counter == 1);
+        ppu_addr = 0;
+        clk.next(8);
+        ppu_addr = 14'h1000;
+        write_mapper(15'h6000, 8'h00);
+        $assert(dut.irq_counter == 0);
+        $assert(!irq);
+
+        // latch書き込みと同時のA12は書き込み前の値でreloadする。
+        ppu_addr = 0;
+        clk.next(8);
+        ppu_addr = 14'h1000;
+        write_mapper(15'h4000, 8'h05);
+        $assert(dut.irq_counter == 2);
+        $assert(dut.irq_latch == 5);
+
+        // reload要求がA12と重なった場合も次回のカウントに要求を残す。
+        ppu_addr = 0;
+        clk.next(8);
+        ppu_addr = 14'h1000;
+        write_mapper(15'h4001, 8'h00);
+        $assert(dut.irq_counter == 1);
+        clock_irq();
+        $assert(dut.irq_counter == 5);
+
         $finish();
     }
 }
