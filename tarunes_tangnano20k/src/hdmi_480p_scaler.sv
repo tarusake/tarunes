@@ -24,7 +24,8 @@ module tarunes_hdmi_480p_scaler (
     localparam logic        [10-1:0] V_TOTAL            = 10'd525;
     localparam logic        [10-1:0] X_OFFSET           = 10'd104;
     localparam logic        [10-1:0] SCALED_WIDTH       = 10'd512;
-    localparam logic        [6-1:0]  BORDER_COLOR_INDEX = 6'h0F;
+    localparam logic        [6-1:0]  BORDER_COLOR_INDEX = 6'd1;
+    localparam logic        [24-1:0] BORDER_RGB         = 24'h003DA6;
 
     localparam logic [24-1:0] NES_PALETTE [64] = '{
         24'h666666, 24'h002A88, 24'h1412A7, 24'h3B00A4, 24'h5C007E, 24'h6E0040, 24'h6C0600, 24'h561D00, 24'h333500,
@@ -49,6 +50,7 @@ module tarunes_hdmi_480p_scaler (
     logic [8-1:0]  src_y                   ;
     logic [16-1:0] read_addr               ;
     logic [6-1:0]  read_pixel              ;
+    logic          read_border             ;
     logic          read_de                 ;
     logic [10-1:0] read_x                  ;
     logic [10-1:0] read_y                  ;
@@ -94,15 +96,17 @@ module tarunes_hdmi_480p_scaler (
     // 1段目　フレームバッファの読み出し
     always_ff @ (posedge clk) begin
         if (!rst) begin
-            read_pixel <= 0;
-            read_de    <= 0;
-            read_x     <= 0;
-            read_y     <= 0;
+            read_pixel  <= 0;
+            read_border <= 0;
+            read_de     <= 0;
+            read_x      <= 0;
+            read_y      <= 0;
         end else begin
-            read_pixel <= ((scaled_area) ? ( framebuffer[read_addr] ) : ( BORDER_COLOR_INDEX ));
-            read_de    <= active_area;
-            read_x     <= h_count;
-            read_y     <= v_count;
+            read_pixel  <= ((scaled_area) ? ( framebuffer[read_addr] ) : ( BORDER_COLOR_INDEX ));
+            read_border <= active_area && !scaled_area;
+            read_de     <= active_area;
+            read_x      <= h_count;
+            read_y      <= v_count;
         end
     end
 
@@ -119,9 +123,9 @@ module tarunes_hdmi_480p_scaler (
             video_y    <= 0;
         end else begin
             if (read_de) begin
-                hdmi_r <= read_rgb[23:16];
-                hdmi_g <= read_rgb[15:8];
-                hdmi_b <= read_rgb[7:0];
+                hdmi_r <= ((read_border) ? ( BORDER_RGB[23:16] ) : ( read_rgb[23:16] ));
+                hdmi_g <= ((read_border) ? ( BORDER_RGB[15:8] ) : ( read_rgb[15:8] ));
+                hdmi_b <= ((read_border) ? ( BORDER_RGB[7:0] ) : ( read_rgb[7:0] ));
             end else begin
                 hdmi_r <= 8'd0;
                 hdmi_g <= 8'd0;

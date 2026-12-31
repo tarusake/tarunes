@@ -24,7 +24,8 @@ module hdmi_480p_scaler (
     const V_TOTAL           : logic<10> = 10'd525;
     const X_OFFSET          : logic<10> = 10'd104;
     const SCALED_WIDTH      : logic<10> = 10'd512;
-    const BORDER_COLOR_INDEX: logic<6>  = 6'h0F;
+    const BORDER_COLOR_INDEX: logic<6>  = 6'd1;
+    const BORDER_RGB        : logic<24> = 24'h003DA6;
 
     const NES_PALETTE: logic<24> [64] = '{
         24'h666666, 24'h002A88, 24'h1412A7, 24'h3B00A4, 24'h5C007E, 24'h6E0040, 24'h6C0600, 24'h561D00, 24'h333500,
@@ -49,6 +50,7 @@ module hdmi_480p_scaler (
     var src_y       : logic<8>             ;
     var read_addr   : logic<16>            ;
     var read_pixel  : logic<6>             ;
+    var read_border : logic                ;
     var read_de     : logic                ;
     var read_x      : logic<10>            ;
     var read_y      : logic<10>            ;
@@ -75,8 +77,8 @@ module hdmi_480p_scaler (
     // 走査カウンタ
     always_ff {
         if_reset {
-            h_count    = 0;
-            v_count    = 0;
+            h_count = 0;
+            v_count = 0;
         } else {
             if h_count == H_TOTAL - 10'd1 {
                 h_count = 0;
@@ -94,15 +96,17 @@ module hdmi_480p_scaler (
     // 1段目　フレームバッファの読み出し
     always_ff {
         if_reset {
-            read_pixel = 0;
-            read_de    = 0;
-            read_x     = 0;
-            read_y     = 0;
+            read_pixel  = 0;
+            read_border = 0;
+            read_de     = 0;
+            read_x      = 0;
+            read_y      = 0;
         } else {
-            read_pixel = if scaled_area ? framebuffer[read_addr] : BORDER_COLOR_INDEX;
-            read_de    = active_area;
-            read_x     = h_count;
-            read_y     = v_count;
+            read_pixel  = if scaled_area ? framebuffer[read_addr] : BORDER_COLOR_INDEX;
+            read_border = active_area && !scaled_area;
+            read_de     = active_area;
+            read_x      = h_count;
+            read_y      = v_count;
         }
     }
 
@@ -119,9 +123,9 @@ module hdmi_480p_scaler (
             video_y    = 0;
         } else {
             if read_de {
-                hdmi_r = read_rgb[23:16];
-                hdmi_g = read_rgb[15:8];
-                hdmi_b = read_rgb[7:0];
+                hdmi_r = if read_border ? BORDER_RGB[23:16] : read_rgb[23:16];
+                hdmi_g = if read_border ? BORDER_RGB[15:8] : read_rgb[15:8];
+                hdmi_b = if read_border ? BORDER_RGB[7:0] : read_rgb[7:0];
             } else {
                 hdmi_r = 8'd0;
                 hdmi_g = 8'd0;
