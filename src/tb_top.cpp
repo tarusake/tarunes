@@ -75,9 +75,10 @@ int main(int argc, char** argv) {
     dut->rst = 0;
 
     constexpr int RESET_CYCLES = 4;
-    constexpr int SIM_CYCLES   = 341 * 262 * 10;
-    int prev_scanline           = 0;
-    int frame_count             = 0;
+    const int frame_cycles = capture_hdmi ? 858 * 525 : 341 * 262;
+    const int SIM_CYCLES = RESET_CYCLES + frame_cycles * 10 + 2;
+    int prev_y = 0;
+    int frame_count = 0;
 
     for (int sim_cycle = 0; sim_cycle < SIM_CYCLES; sim_cycle++) {
         if (sim_cycle == RESET_CYCLES)
@@ -93,39 +94,27 @@ int main(int argc, char** argv) {
         tfp->dump(Verilated::time());
         Verilated::timeInc(1);
 
-        int scanline = dut->scanline;
-        int cycle    = dut->cycle;
+        const int x = capture_hdmi ? dut->hdmi_video_x : dut->cycle;
+        const int y = capture_hdmi ? dut->hdmi_video_y : dut->scanline;
 
-        if (capture_hdmi) {
-            int hdmi_x = dut->hdmi_video_x;
-            int hdmi_y = dut->hdmi_video_y;
-            if (dut->hdmi_de
-                && hdmi_x < SCREEN_WIDTH
-                && hdmi_y < SCREEN_HEIGHT) {
-                pixel_buffer[hdmi_y * SCREEN_WIDTH + hdmi_x] =
-                    0xFF000000 |
-                    ((dut->hdmi_r & 0xFF) << 16) |
-                    ((dut->hdmi_g & 0xFF) << 8) |
-                    (dut->hdmi_b & 0xFF);
-            }
-        } else if (cycle < SCREEN_WIDTH && scanline < SCREEN_HEIGHT) {
-            pixel_buffer[scanline * SCREEN_WIDTH + cycle] =
-                0xFF000000 |
-                ((dut->pixel_r & 0xFF) << 16) |
-                ((dut->pixel_g & 0xFF) << 8) |
-                (dut->pixel_b & 0xFF);
-        }
-
-        if (prev_scanline == 261 && scanline == 0) {
-            frame_count++;
-            SDL_UpdateTexture(
-                texture, nullptr, pixel_buffer.data(),
-                SCREEN_WIDTH * sizeof(uint32_t));
+        if (prev_y > 0 && y == 0) {
+            SDL_UpdateTexture(texture, nullptr, pixel_buffer.data(),
+                              SCREEN_WIDTH * sizeof(uint32_t));
             SDL_RenderClear(renderer);
             SDL_RenderCopy(renderer, texture, nullptr, nullptr);
             SDL_RenderPresent(renderer);
+            if (++frame_count == 10) break;
         }
-        prev_scanline = scanline;
+        prev_y = y;
+
+        if (x < SCREEN_WIDTH && y < SCREEN_HEIGHT &&
+            (!capture_hdmi || dut->hdmi_de)) {
+            const uint32_t r = capture_hdmi ? dut->hdmi_r : dut->pixel_r;
+            const uint32_t g = capture_hdmi ? dut->hdmi_g : dut->pixel_g;
+            const uint32_t b = capture_hdmi ? dut->hdmi_b : dut->pixel_b;
+            pixel_buffer[y * SCREEN_WIDTH + x] =
+                0xFF000000u | (r << 16) | (g << 8) | b;
+        }
     }
 
     tfp->close();
