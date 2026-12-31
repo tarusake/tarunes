@@ -39,9 +39,9 @@ module tarunes_cpu (
     } cpu_state_t;
     cpu_state_t state;
     always_comb begin
-        cpubus.addr  = 0;
-        cpubus.wen   = 0;
-        cpubus.wdata = 0;
+        cpubus.addr  = '0;
+        cpubus.wen   = '0;
+        cpubus.wdata = '0;
         case ((state))
             cpu_state_t_RESET0: begin
                 cpubus.addr = 16'hFFFC;
@@ -55,41 +55,41 @@ module tarunes_cpu (
             cpu_state_t_DECODE: begin
                 case ((cpubus.rdata))
                     opcode_t_LDX_IMM: begin
-                        cpubus.addr = reg_pc + 16'd1;
+                        cpubus.addr = reg_pc + 1;
                     end
                     opcode_t_LDA_IMM: begin
-                        cpubus.addr = reg_pc + 16'd1;
+                        cpubus.addr = reg_pc + 1;
                     end
                     opcode_t_LDY_IMM: begin
-                        cpubus.addr = reg_pc + 16'd1;
+                        cpubus.addr = reg_pc + 1;
                     end
                     opcode_t_STA_ABS: begin
-                        cpubus.addr = reg_pc + 16'd1;
+                        cpubus.addr = reg_pc + 1;
                     end
                     opcode_t_LDA_ABX: begin
-                        cpubus.addr = reg_pc + 16'd1;
+                        cpubus.addr = reg_pc + 1;
                     end
                     opcode_t_BNE: begin
-                        cpubus.addr = reg_pc + 16'd1;
+                        cpubus.addr = reg_pc + 1;
                     end
                     opcode_t_JMP_ABS: begin
-                        cpubus.addr = reg_pc + 16'd1;
+                        cpubus.addr = reg_pc + 1;
                     end
                     default: begin
-                        cpubus.addr = 0;
+                        cpubus.addr = '0;
                     end
                 endcase
             end
             cpu_state_t_OP1: begin
                 case ((opcode))
                     opcode_t_STA_ABS: begin
-                        cpubus.addr = reg_pc + 16'd2;
+                        cpubus.addr = reg_pc + 2;
                     end
                     opcode_t_LDA_ABX: begin
-                        cpubus.addr = reg_pc + 16'd2;
+                        cpubus.addr = reg_pc + 2;
                     end
                     opcode_t_JMP_ABS: begin
-                        cpubus.addr = reg_pc + 16'd2;
+                        cpubus.addr = reg_pc + 2;
                     end
                 endcase
             end
@@ -101,20 +101,26 @@ module tarunes_cpu (
                         cpubus.wen   = 1'b1;
                     end
                     opcode_t_LDA_ABX: begin
-                        cpubus.addr = {cpubus.rdata, op1} + {8'd0, reg_x};
+                        cpubus.addr = {cpubus.rdata, op1} + reg_x;
                     end
                 endcase
             end
             default: begin
-                cpubus.addr = 0;
+                cpubus.addr = '0;
             end
         endcase
     end
     always_ff @ (posedge clk) begin
         if (!rst) begin
             state  <= cpu_state_t_RESET0;
+            reg_a  <= 0;
+            reg_x  <= 0;
+            reg_y  <= 0;
+            reg_sp <= 0;
             reg_pc <= 0;
             reg_p  <= 8'h24;
+            opcode <= 0;
+            op1    <= 0;
         end else begin
             case ((state))
                 cpu_state_t_RESET0: begin
@@ -137,33 +143,33 @@ module tarunes_cpu (
                             $display("[DECODE] PC=%04h OPCODE=SEI", reg_pc);
                             reg_p[2] <= 1'b1;
                             state    <= cpu_state_t_FETCH;
-                            reg_pc   <= reg_pc + 16'd1;
+                            reg_pc   <= reg_pc + 1;
                         end
                         opcode_t_TXS: begin
                             $display("[DECODE] PC=%04h OPCODE=TXS", reg_pc);
                             reg_sp <= reg_x;
-                            reg_pc <= reg_pc + 16'd1;
+                            reg_pc <= reg_pc + 1;
                             state  <= cpu_state_t_FETCH;
                         end
                         opcode_t_INX: begin
                             logic [8-1:0] result;
-                            result = reg_x + 8'd1;
+                            result = reg_x + 1;
                             $display("[DECODE] PC=%04h OPCODE=INX", reg_pc);
                             reg_x    <= result;
                             reg_p[1] <= (result == 0);
                             reg_p[7] <= result[7];
                             state    <= cpu_state_t_FETCH;
-                            reg_pc   <= reg_pc + 16'd1;
+                            reg_pc   <= reg_pc + 1;
                         end
                         opcode_t_DEY: begin
                             logic [8-1:0] result;
-                            result = reg_y - 8'd1;
+                            result = reg_y - 1;
                             $display("[DECODE] PC=%04h OPCODE=DEY", reg_pc);
                             reg_y    <= result;
                             reg_p[1] <= (result == 0);
                             reg_p[7] <= result[7];
                             state    <= cpu_state_t_FETCH;
-                            reg_pc   <= reg_pc + 16'd1;
+                            reg_pc   <= reg_pc + 1;
                         end
                         opcode_t_LDX_IMM: begin
                             $display("[DECODE] PC=%04h OPCODE=LDX_IMM", reg_pc);
@@ -211,21 +217,21 @@ module tarunes_cpu (
                             reg_x    <= cpubus.rdata;
                             reg_p[1] <= (cpubus.rdata == 0);
                             reg_p[7] <= cpubus.rdata[7];
-                            reg_pc   <= reg_pc + 16'd2;
+                            reg_pc   <= reg_pc + 2;
                             state    <= cpu_state_t_FETCH;
                         end
                         opcode_t_LDA_IMM: begin
                             reg_a    <= cpubus.rdata;
                             reg_p[1] <= (cpubus.rdata == 0);
                             reg_p[7] <= cpubus.rdata[7];
-                            reg_pc   <= reg_pc + 16'd2;
+                            reg_pc   <= reg_pc + 2;
                             state    <= cpu_state_t_FETCH;
                         end
                         opcode_t_LDY_IMM: begin
                             reg_y    <= cpubus.rdata;
                             reg_p[1] <= (cpubus.rdata == 0);
                             reg_p[7] <= cpubus.rdata[7];
-                            reg_pc   <= reg_pc + 16'd2;
+                            reg_pc   <= reg_pc + 2;
                             state    <= cpu_state_t_FETCH;
                         end
                         opcode_t_STA_ABS: begin
@@ -241,7 +247,7 @@ module tarunes_cpu (
                             if (reg_p[1] == 0) begin
                                 reg_pc <= $signed(reg_pc) + 2 + {{8{cpubus.rdata[7]}}, cpubus.rdata};
                             end else begin
-                                reg_pc <= reg_pc + 16'd2;
+                                reg_pc <= reg_pc + 2;
                             end
                             state <= cpu_state_t_FETCH;
                         end
@@ -254,7 +260,7 @@ module tarunes_cpu (
                 cpu_state_t_OP2: begin
                     case ((opcode))
                         opcode_t_STA_ABS: begin
-                            reg_pc <= reg_pc + 16'd3;
+                            reg_pc <= reg_pc + 3;
                             state  <= cpu_state_t_FETCH;
                         end
                         opcode_t_LDA_ABX: begin
@@ -273,7 +279,7 @@ module tarunes_cpu (
                             reg_a    <= cpubus.rdata;
                             reg_p[1] <= (cpubus.rdata == 0);
                             reg_p[7] <= cpubus.rdata[7];
-                            reg_pc   <= reg_pc + 16'd3;
+                            reg_pc   <= reg_pc + 3;
                             state    <= cpu_state_t_FETCH;
                         end
                     endcase

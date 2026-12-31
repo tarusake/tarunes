@@ -11,14 +11,14 @@ module bus_ppu (
     assign sel_crom = ppubus.addr <: 14'h2000;
     assign sel_vram = ppubus.addr >= 14'h2000 && ppubus.addr <: 14'h3F00;
 
-    assign crombus.addr = if sel_crom ? ppubus.addr[12:0] : 'x;
-    assign vrambus.addr = if sel_vram ? ppubus.addr[10:0] : 'x;
+    assign crombus.addr = if sel_crom ? ppubus.addr[12:0] : '0;
+    assign vrambus.addr = if sel_vram ? ppubus.addr[10:0] : '0;
 
-    assign vrambus.wdata = if sel_vram ? ppubus.wdata : 'x;
-    assign vrambus.wen   = if sel_vram ? ppubus.wen : 'x;
+    assign vrambus.wdata = if sel_vram ? ppubus.wdata : '0;
+    assign vrambus.wen   = if sel_vram ? ppubus.wen : '0;
 
-    assign crombus.wdata = 0;
-    assign crombus.wen   = 0;
+    assign crombus.wdata = '0;
+    assign crombus.wen   = '0;
 
     // 同期readの結果を返すため、選択信号も1clock遅延させる
     var sel_crom_d: logic;
@@ -40,7 +40,7 @@ module bus_ppu (
         } else if sel_vram_d {
             ppubus.rdata = vrambus.rdata;
         } else {
-            ppubus.rdata = 0;
+            ppubus.rdata = '0;
         }
     }
 }

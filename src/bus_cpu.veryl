@@ -14,17 +14,17 @@ module bus_cpu (
     assign sel_ppu  = cpubus.addr >= 16'h2000 && cpubus.addr <= 16'h2007;
     assign sel_prom = cpubus.addr >= 16'h8000;
 
-    assign prombus.addr    = if sel_prom ? cpubus.addr[14:0] : 'x;
-    assign cpu_ppubus.addr = if sel_ppu ? cpubus.addr[2:0] : 'x;
-    assign wrambus.addr    = if sel_wram ? cpubus.addr[10:0] : 'x;
+    assign prombus.addr    = if sel_prom ? cpubus.addr[14:0] : '0;
+    assign cpu_ppubus.addr = if sel_ppu ? cpubus.addr[2:0] : '0;
+    assign wrambus.addr    = if sel_wram ? cpubus.addr[10:0] : '0;
 
-    assign cpu_ppubus.wdata = if sel_ppu ? cpubus.wdata : 'x;
-    assign cpu_ppubus.wen   = if sel_ppu ? cpubus.wen : 'x;
-    assign wrambus.wdata    = if sel_wram ? cpubus.wdata : 'x;
-    assign wrambus.wen      = if sel_wram ? cpubus.wen : 'x;
+    assign cpu_ppubus.wdata = if sel_ppu ? cpubus.wdata : '0;
+    assign cpu_ppubus.wen   = if sel_ppu ? cpubus.wen : '0;
+    assign wrambus.wdata    = if sel_wram ? cpubus.wdata : '0;
+    assign wrambus.wen      = if sel_wram ? cpubus.wen : '0;
 
-    assign prombus.wdata = 0;
-    assign prombus.wen   = 0;
+    assign prombus.wdata = '0;
+    assign prombus.wen   = '0;
 
     var sel_prom_d: logic;
     var sel_ppu_d : logic;
@@ -50,7 +50,7 @@ module bus_cpu (
         } else if sel_wram_d {
             cpubus.rdata = wrambus.rdata;
         } else {
-            cpubus.rdata = 'x;
+            cpubus.rdata = '0;
         }
     }
 }

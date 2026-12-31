@@ -13,7 +13,7 @@ module tarunes___memory__8__11 #(
     end
     always_ff @ (posedge clk) begin
         if (!rst) begin
-            membus.rdata <= 0;
+            membus.rdata <= '0;
         end else begin
             membus.rdata <= mem[membus.addr];
             if (membus.wen) begin
@@ -37,7 +37,7 @@ module tarunes___memory__8__15 #(
     end
     always_ff @ (posedge clk) begin
         if (!rst) begin
-            membus.rdata <= 0;
+            membus.rdata <= '0;
         end else begin
             membus.rdata <= mem[membus.addr];
             if (membus.wen) begin
@@ -61,7 +61,7 @@ module tarunes___memory__8__13 #(
     end
     always_ff @ (posedge clk) begin
         if (!rst) begin
-            membus.rdata <= 0;
+            membus.rdata <= '0;
         end else begin
             membus.rdata <= mem[membus.addr];
             if (membus.wen) begin

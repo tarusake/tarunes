@@ -39,9 +39,9 @@ module cpu (
     }
     var state: cpu_state_t;
     always_comb {
-        cpubus.addr  = 0;
-        cpubus.wen   = 0;
-        cpubus.wdata = 0;
+        cpubus.addr  = '0;
+        cpubus.wen   = '0;
+        cpubus.wdata = '0;
         case (state) {
             cpu_state_t::RESET0: {
                 cpubus.addr = 16'hFFFC;
@@ -76,7 +76,7 @@ module cpu (
                         cpubus.addr = reg_pc + 1;
                     }
                     default: {
-                        cpubus.addr = 0;
+                        cpubus.addr = '0;
                     }
                 }
             }
@@ -106,7 +106,7 @@ module cpu (
                 }
             }
             default: {
-                cpubus.addr = 0;
+                cpubus.addr = '0;
             }
         }
     }
@@ -118,7 +118,7 @@ module cpu (
             reg_y  = 0;
             reg_sp = 0;
             reg_pc = 0;
-            reg_p  = 'h24;
+            reg_p  = 8'h24;
             opcode = 0;
             op1    = 0;
         } else {

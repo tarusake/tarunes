@@ -13,7 +13,7 @@ module memory::<DATA_WIDTH: u32, ADDR_WIDTH: u32> #(
     }
     always_ff {
         if_reset {
-            membus.rdata = 0;
+            membus.rdata = '0;
         } else {
             membus.rdata = mem[membus.addr];
             if membus.wen {

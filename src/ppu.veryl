@@ -39,7 +39,7 @@ module ppu (
     var prefetch_first : logic         ;
     var tile_fetch     : logic         ;
     var tile_x         : logic<6>      ;
-    var tile_y         : logic<6>      ;
+    var fetch_y        : logic<9>      ;
     var next_tile_x    : logic<6>      ;
     var next_tile_y    : logic<6>      ;
     var chr_addr       : logic<14>     ;
@@ -54,11 +54,11 @@ module ppu (
     assign tile_fetch     = visible || prefetch_first;
 
     assign tile_x       = cycle[8:3];
-    assign tile_y       = scanline[8:3];
     assign next_tile_x  = if (tile_x == LAST_TILE_X) ? 0 : tile_x + 1;
-    assign next_tile_y  = if prefetch_first ? 0 : if (tile_x == LAST_TILE_X) ? tile_y + 1 : tile_y;
+    assign fetch_y      = if prefetch_first ? 0 : if (tile_x == LAST_TILE_X) ? scanline + 1 : scanline;
+    assign next_tile_y  = fetch_y[8:3];
+    assign fine_y_fetch = fetch_y[2:0];
     assign fine_x       = 7 - cycle[2:0];
-    assign fine_y_fetch = if prefetch_first ? 0 : scanline[2:0];
     assign color_2bit   = {plane_draw[1][fine_x], plane_draw[0][fine_x]};
 
     function is_palette_addr (
@@ -68,10 +68,10 @@ module ppu (
     }
 
     always_comb {
-        cpubus.rdata = 0;
+        cpubus.rdata = '0;
         ppubus.addr  = ppu_addr_render;
-        ppubus.wdata = 0;
-        ppubus.wen   = 0;
+        ppubus.wdata = '0;
+        ppubus.wen   = '0;
 
         if (cpubus.wen && cpubus.addr == PPUDATA_ADDR && !is_palette_addr(reg_v)) {
             ppubus.addr  = reg_v[13:0];
@@ -96,6 +96,7 @@ module ppu (
                     }
                 }
                 PPUDATA_ADDR: {
+                    $display("[PPU WRITE] addr=%04h data=%02h", reg_v, cpubus.wdata);
                     if is_palette_addr(reg_v) {
                         palette_ram[reg_v[4:0]] = cpubus.wdata;
                     }

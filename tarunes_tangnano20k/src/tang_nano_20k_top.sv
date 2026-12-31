@@ -26,8 +26,16 @@ end
 
 wire rst_n = rst_n_sync[1];
 
-// LEDs are active-low; use LED 0 as a direct key indicator and keep the rest off.
-assign O_led = {5'b11111, I_key};
+logic [25:0] activity_counter;
+
+always_ff @(posedge clk27) begin
+    if (!rst_n)
+        activity_counter <= '0;
+    else
+        activity_counter <= activity_counter + 1'b1;
+end
+
+assign O_led = activity_counter[25:20];
 
 wire clk135;
 

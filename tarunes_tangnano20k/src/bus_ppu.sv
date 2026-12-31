@@ -11,14 +11,14 @@ module tarunes_bus_ppu (
     always_comb sel_crom = ppubus.addr < 14'h2000;
     always_comb sel_vram = ppubus.addr >= 14'h2000 && ppubus.addr < 14'h3F00;
 
-    always_comb crombus.addr = ((sel_crom) ? ( ppubus.addr[12:0] ) : ( 'x ));
-    always_comb vrambus.addr = ((sel_vram) ? ( ppubus.addr[10:0] ) : ( 'x ));
+    always_comb crombus.addr = ((sel_crom) ? ( ppubus.addr[12:0] ) : ( '0 ));
+    always_comb vrambus.addr = ((sel_vram) ? ( ppubus.addr[10:0] ) : ( '0 ));
 
-    always_comb vrambus.wdata = ((sel_vram) ? ( ppubus.wdata ) : ( 'x ));
-    always_comb vrambus.wen   = ((sel_vram) ? ( ppubus.wen ) : ( 'x ));
+    always_comb vrambus.wdata = ((sel_vram) ? ( ppubus.wdata ) : ( '0 ));
+    always_comb vrambus.wen   = ((sel_vram) ? ( ppubus.wen ) : ( '0 ));
 
-    always_comb crombus.wdata = 0;
-    always_comb crombus.wen   = 0;
+    always_comb crombus.wdata = '0;
+    always_comb crombus.wen   = '0;
 
     // 同期readの結果を返すため、選択信号も1clock遅延させる
     logic sel_crom_d;
@@ -40,7 +40,7 @@ module tarunes_bus_ppu (
         end else if (sel_vram_d) begin
             ppubus.rdata = vrambus.rdata;
         end else begin
-            ppubus.rdata = 0;
+            ppubus.rdata = '0;
         end
     end
 endmodule

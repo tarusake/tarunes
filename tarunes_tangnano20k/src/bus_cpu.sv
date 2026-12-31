@@ -14,17 +14,17 @@ module tarunes_bus_cpu (
     always_comb sel_ppu  = cpubus.addr >= 16'h2000 && cpubus.addr <= 16'h2007;
     always_comb sel_prom = cpubus.addr >= 16'h8000;
 
-    always_comb prombus.addr    = ((sel_prom) ? ( cpubus.addr[14:0] ) : ( 'x ));
-    always_comb cpu_ppubus.addr = ((sel_ppu) ? ( cpubus.addr[2:0] ) : ( 'x ));
-    always_comb wrambus.addr    = ((sel_wram) ? ( cpubus.addr[10:0] ) : ( 'x ));
+    always_comb prombus.addr    = ((sel_prom) ? ( cpubus.addr[14:0] ) : ( '0 ));
+    always_comb cpu_ppubus.addr = ((sel_ppu) ? ( cpubus.addr[2:0] ) : ( '0 ));
+    always_comb wrambus.addr    = ((sel_wram) ? ( cpubus.addr[10:0] ) : ( '0 ));
 
-    always_comb cpu_ppubus.wdata = ((sel_ppu) ? ( cpubus.wdata ) : ( 'x ));
-    always_comb cpu_ppubus.wen   = ((sel_ppu) ? ( cpubus.wen ) : ( 'x ));
-    always_comb wrambus.wdata    = ((sel_wram) ? ( cpubus.wdata ) : ( 'x ));
-    always_comb wrambus.wen      = ((sel_wram) ? ( cpubus.wen ) : ( 'x ));
+    always_comb cpu_ppubus.wdata = ((sel_ppu) ? ( cpubus.wdata ) : ( '0 ));
+    always_comb cpu_ppubus.wen   = ((sel_ppu) ? ( cpubus.wen ) : ( '0 ));
+    always_comb wrambus.wdata    = ((sel_wram) ? ( cpubus.wdata ) : ( '0 ));
+    always_comb wrambus.wen      = ((sel_wram) ? ( cpubus.wen ) : ( '0 ));
 
-    always_comb prombus.wdata = 0;
-    always_comb prombus.wen   = 0;
+    always_comb prombus.wdata = '0;
+    always_comb prombus.wen   = '0;
 
     logic sel_prom_d;
     logic sel_ppu_d ;
@@ -50,7 +50,7 @@ module tarunes_bus_cpu (
         end else if (sel_wram_d) begin
             cpubus.rdata = wrambus.rdata;
         end else begin
-            cpubus.rdata = 'x;
+            cpubus.rdata = '0;
         end
     end
 endmodule

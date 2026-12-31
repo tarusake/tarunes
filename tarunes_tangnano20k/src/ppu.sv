@@ -39,7 +39,7 @@ module tarunes_ppu (
     logic          prefetch_first      ;
     logic          tile_fetch          ;
     logic [6-1:0]  tile_x              ;
-    logic [6-1:0]  tile_y              ;
+    logic [9-1:0]  fetch_y             ;
     logic [6-1:0]  next_tile_x         ;
     logic [6-1:0]  next_tile_y         ;
     logic [14-1:0] chr_addr            ;
@@ -54,11 +54,11 @@ module tarunes_ppu (
     always_comb tile_fetch     = visible || prefetch_first;
 
     always_comb tile_x       = cycle[8:3];
-    always_comb tile_y       = scanline[8:3];
-    always_comb next_tile_x  = (((tile_x == LAST_TILE_X)) ? ( 6'd0 ) : ( tile_x + 6'd1 ));
-    always_comb next_tile_y  = ((prefetch_first) ? ( 6'd0 ) : ((tile_x == LAST_TILE_X)) ? ( tile_y + 6'd1 ) : ( tile_y ));
+    always_comb next_tile_x  = (((tile_x == LAST_TILE_X)) ? ( 0 ) : ( tile_x + 1 ));
+    always_comb fetch_y      = ((prefetch_first) ? ( 0 ) : ((tile_x == LAST_TILE_X)) ? ( scanline + 1 ) : ( scanline ));
+    always_comb next_tile_y  = fetch_y[8:3];
+    always_comb fine_y_fetch = fetch_y[2:0];
     always_comb fine_x       = 7 - cycle[2:0];
-    always_comb fine_y_fetch = ((prefetch_first) ? ( 0 ) : ( scanline[2:0] ));
     always_comb color_2bit   = {plane_draw[1][fine_x], plane_draw[0][fine_x]};
 
     function automatic logic is_palette_addr(
@@ -68,10 +68,10 @@ module tarunes_ppu (
     endfunction
 
     always_comb begin
-        cpubus.rdata = 0;
+        cpubus.rdata = '0;
         ppubus.addr  = ppu_addr_render;
-        ppubus.wdata = 0;
-        ppubus.wen   = 0;
+        ppubus.wdata = '0;
+        ppubus.wen   = '0;
 
         if ((cpubus.wen && cpubus.addr == PPUDATA_ADDR && !is_palette_addr(reg_v))) begin
             ppubus.addr  = reg_v[13:0];
@@ -96,10 +96,11 @@ module tarunes_ppu (
                     end
                 end
                 PPUDATA_ADDR: begin
+                    $display("[PPU WRITE] addr=%04h data=%02h", reg_v, cpubus.wdata);
                     if (is_palette_addr(reg_v)) begin
                         palette_ram[reg_v[4:0]] <= cpubus.wdata;
                     end
-                    reg_v <= reg_v + 16'd1;
+                    reg_v <= reg_v + 1;
                 end
             endcase
         end
@@ -115,10 +116,10 @@ module tarunes_ppu (
                 if ((scanline == PRE_RENDER_LINE)) begin
                     scanline <= 0;
                 end else begin
-                    scanline <= scanline + 9'd1;
+                    scanline <= scanline + 1;
                 end
             end else begin
-                cycle <= cycle + 9'd1;
+                cycle <= cycle + 1;
             end
         end
     end
@@ -133,20 +134,17 @@ module tarunes_ppu (
             case ((cycle[2:0]))
                 0: begin
                     logic [14-1:0] nt_addr        ;
-                    nt_addr         = 14'h2000 + {3'b000, next_tile_y, 5'b00000}
-                                      + {8'b00000000, next_tile_x};
+                    nt_addr         = 14'h2000 + next_tile_y * 32 + next_tile_x;
                     ppu_addr_render <= nt_addr;
                 end
                 2: begin
                     logic [8-1:0] tile_id        ;
                     tile_id         = ppubus.rdata;
-                    ppu_addr_render <= {2'b00, tile_id, 4'b0000}
-                                       + {11'b00000000000, fine_y_fetch};
-                    chr_addr        <= {2'b00, tile_id, 4'b0000}
-                                       + {11'b00000000000, fine_y_fetch};
+                    ppu_addr_render <= tile_id * 16 + fine_y_fetch;
+                    chr_addr        <= tile_id * 16 + fine_y_fetch;
                 end
                 3: begin
-                    ppu_addr_render <= chr_addr + 14'd8;
+                    ppu_addr_render <= chr_addr + 8;
                 end
                 4: begin
                     plane[0] <= ppubus.rdata;
