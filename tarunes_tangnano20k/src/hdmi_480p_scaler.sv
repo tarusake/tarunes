@@ -37,74 +37,102 @@ module tarunes_hdmi_480p_scaler (
         24'h000000
     };
 
-    logic [6-1:0]  framebuffer   [FB_PIXELS];
-    logic [10-1:0] h_count                  ;
-    logic [10-1:0] v_count                  ;
-    logic          core_visible             ;
-    logic          active_area              ;
-    logic          scaled_area              ;
-    logic [16-1:0] write_addr               ;
-    logic [10-1:0] scaled_x                 ;
-    logic [8-1:0]  src_x                    ;
-    logic [8-1:0]  src_y                    ;
-    logic [16-1:0] read_addr                ;
-    logic [6-1:0]  read_pixel               ;
-    logic [24-1:0] palette_color            ;
+    logic [6-1:0]  framebuffer  [FB_PIXELS];
+    logic [10-1:0] h_count                 ;
+    logic [10-1:0] v_count                 ;
+    logic          core_visible            ;
+    logic          active_area             ;
+    logic          scaled_area             ;
+    logic [16-1:0] write_addr              ;
+    logic [10-1:0] scaled_x                ;
+    logic [8-1:0]  src_x                   ;
+    logic [8-1:0]  src_y                   ;
+    logic [16-1:0] read_addr               ;
+    logic [6-1:0]  read_pixel              ;
+    logic          read_de                 ;
+    logic [10-1:0] read_x                  ;
+    logic [10-1:0] read_y                  ;
+    logic [24-1:0] read_rgb                ;
 
     always_comb core_visible = core_cycle < 9'd256 && core_scanline < 9'd240;
     always_comb write_addr   = {core_scanline[7:0], 8'b0} + {8'b0, core_cycle[7:0]};
 
-    always_comb active_area   = h_count < H_ACTIVE && v_count < V_ACTIVE;
-    always_comb scaled_area   = active_area && h_count >= X_OFFSET && h_count < X_OFFSET + SCALED_WIDTH;
-    always_comb scaled_x      = h_count - X_OFFSET;
-    always_comb src_x         = scaled_x[8:1];
-    always_comb src_y         = v_count[8:1];
-    always_comb read_addr     = {src_y, 8'b0} + {8'b0, src_x};
-    always_comb palette_color = NES_PALETTE[read_pixel];
-    always_comb hdmi_r        = palette_color[23:16];
-    always_comb hdmi_g        = palette_color[15:8];
-    always_comb hdmi_b        = palette_color[7:0];
+    always_comb active_area = h_count < H_ACTIVE && v_count < V_ACTIVE;
+    always_comb scaled_area = active_area && h_count >= X_OFFSET && h_count < X_OFFSET + SCALED_WIDTH;
+    always_comb scaled_x    = h_count - X_OFFSET;
+    always_comb src_x       = scaled_x[8:1];
+    always_comb src_y       = v_count[8:1];
+    always_comb read_addr   = {src_y, 8'b0} + {8'b0, src_x};
+    always_comb read_rgb    = NES_PALETTE[read_pixel];
 
+    // フレームバッファへの書き込み
+    always_ff @ (posedge clk) begin
+        if (core_visible) begin
+            framebuffer[write_addr] <= core_pixel_index;
+        end
+    end
+
+    // 走査カウンタ
     always_ff @ (posedge clk) begin
         if (!rst) begin
-            h_count    <= 0;
-            v_count    <= 0;
-            hdmi_hsync <= 1;
-            hdmi_vsync <= 1;
-            hdmi_de    <= 0;
-            video_x    <= 0;
-            video_y    <= 0;
-            read_pixel <= BORDER_COLOR_INDEX;
+            h_count <= 0;
+            v_count <= 0;
         end else begin
-            if (core_visible) begin
-                framebuffer[write_addr] <= core_pixel_index;
-            end
-
-            // Keep the framebuffer read synchronous so Gowin can map this
-            // 61,440 x 6 memory into BSRAM instead of hundreds of thousands
-            // of flip-flops.
-            if (scaled_area) begin
-                read_pixel <= framebuffer[read_addr];
-            end else begin
-                read_pixel <= BORDER_COLOR_INDEX;
-            end
-
-            hdmi_de    <= active_area;
-            hdmi_hsync <= !(h_count >= H_ACTIVE + H_FRONT_PORCH && h_count < H_ACTIVE + H_FRONT_PORCH + H_SYNC);
-            hdmi_vsync <= !(v_count >= V_ACTIVE + V_FRONT_PORCH && v_count < V_ACTIVE + V_FRONT_PORCH + V_SYNC);
-            video_x    <= h_count;
-            video_y    <= v_count;
-
             if (h_count == H_TOTAL - 10'd1) begin
                 h_count <= 0;
                 if (v_count == V_TOTAL - 10'd1) begin
                     v_count <= 0;
                 end else begin
-                    v_count <= v_count + 10'd1;
+                    v_count <= v_count + 1;
                 end
             end else begin
-                h_count <= h_count + 10'd1;
+                h_count <= h_count + 1;
             end
+        end
+    end
+
+    // 1段目　フレームバッファの読み出し
+    always_ff @ (posedge clk) begin
+        if (!rst) begin
+            read_pixel <= 0;
+            read_de    <= 0;
+            read_x     <= 0;
+            read_y     <= 0;
+        end else begin
+            read_pixel <= ((scaled_area) ? ( framebuffer[read_addr] ) : ( BORDER_COLOR_INDEX ));
+            read_de    <= active_area;
+            read_x     <= h_count;
+            read_y     <= v_count;
+        end
+    end
+
+    // 2段目　映像信号の出力
+    always_ff @ (posedge clk) begin
+        if (!rst) begin
+            hdmi_r     <= 0;
+            hdmi_g     <= 0;
+            hdmi_b     <= 0;
+            hdmi_hsync <= 1;
+            hdmi_vsync <= 1;
+            hdmi_de    <= 0;
+            video_x    <= 0;
+            video_y    <= 0;
+        end else begin
+            if (read_de) begin
+                hdmi_r <= read_rgb[23:16];
+                hdmi_g <= read_rgb[15:8];
+                hdmi_b <= read_rgb[7:0];
+            end else begin
+                hdmi_r <= 8'd0;
+                hdmi_g <= 8'd0;
+                hdmi_b <= 8'd0;
+            end
+
+            hdmi_de    <= read_de;
+            video_x    <= read_x;
+            video_y    <= read_y;
+            hdmi_hsync <= !(read_x >= H_ACTIVE + H_FRONT_PORCH && read_x < H_ACTIVE + H_FRONT_PORCH + H_SYNC);
+            hdmi_vsync <= !(read_y >= V_ACTIVE + V_FRONT_PORCH && read_y < V_ACTIVE + V_FRONT_PORCH + V_SYNC);
         end
     end
 endmodule
